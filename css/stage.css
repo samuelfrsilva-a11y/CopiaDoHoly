@@ -1,0 +1,36 @@
+/* ===== Palco (projeção e prévia) ===== */
+.stage{position:relative;overflow:hidden;background:#000;container-type:size}
+.stage.preview{width:100%;aspect-ratio:16/9;border:1px solid var(--line-2);border-radius:9px}
+.stage.full{position:fixed;inset:0}
+.stage .bg,.stage .bgv,.stage .shade{position:absolute;inset:0;width:100%;height:100%}
+.stage .bg,.stage .bgv{object-fit:cover;transform:scale(1.06)}
+.stage .bgv{display:none}
+.stage .shade{background:#000;opacity:.35}
+.stage .content{position:absolute;inset:5% 6%;display:flex;flex-direction:column;justify-content:center;gap:3cqw;overflow:hidden;line-height:1.22;font-weight:700}
+.stage .block{display:flex;flex-direction:column;gap:1.2cqw}
+.stage .blocks{display:flex;gap:4cqw;align-items:center}
+.stage .blocks .block{flex:1}
+.stage .ref{font-size:.5em;font-weight:400;opacity:.85}
+.stage .idle{position:absolute;inset:0;opacity:0;transition:opacity .4s;pointer-events:none}
+.stage .idle.on{opacity:1}
+.stage .cover{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .25s}
+.stage .cover.on{opacity:1}
+.stage .cover.white{background:#fff}
+.stage .content.fadein{animation:fi .45s ease}
+@keyframes fi{from{opacity:0}to{opacity:1}}
+body.projector{display:block;background:#000;overflow:hidden}
+body.projector.nocursor,body.projector.nocursor *{cursor:none}
+#hint{position:fixed;left:50%;bottom:6%;transform:translateX(-50%);background:rgba(0,0,0,.75);color:#fff;padding:12px 20px;border-radius:10px;text-align:center;z-index:9;transition:opacity .6s;max-width:calc(100vw - 32px)}
+#hint.off{opacity:0;pointer-events:none}
+
+
+.stage .blocks { flex: none; }
+.stage .block { min-width: 0; overflow-wrap: anywhere; }
+body.projector { margin: 0; font: 16px "Segoe UI", Arial, sans-serif; }
+@media (prefers-reduced-motion: reduce) {
+  .stage *, #hint { animation: none !important; transition: none !important; }
+}
+
+#enterFullscreen {border:0;padding:8px 16px;font:inherit;border-radius:6px;cursor:pointer}
+
+#fullscreenNote:not(:empty) { display:block; margin-top:6px; font-size:14px; }

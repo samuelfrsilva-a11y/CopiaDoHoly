@@ -1,0 +1,11 @@
+[
+  {
+    "numero": 2,
+    "titulo": "Título do hino de exemplo",
+    "estrofes": [
+      "Primeira estrofe, linha 1\nPrimeira estrofe, linha 2",
+      "Segunda estrofe, linha 1\nSegunda estrofe, linha 2"
+    ],
+    "coro": "Linha 1 do coro\nLinha 2 do coro"
+  }
+]
