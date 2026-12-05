@@ -1,8 +1,8 @@
-// Buscar louvores na internet: LRCLIB + Karalyr, com fallback para Lyrics.ovh.
+// Buscar louvores na internet: LRCLIB (letras) + Lyrics.ovh (sugestões de gravações).
+// O Karalyr foi removido: a rota /api/search devolve sempre lista vazia e /api/ não responde a navegadores.
 (function () {
   const H = (window.H = window.H || {});
   const LRCLIB = 'https://lrclib.net/api/';
-  const KARALYR = 'https://www.karalyr.com/api/';
   const LYRICS_OVH = 'https://api.lyrics.ovh/';
   const artistKey = artist => normalizeText(String(artist || '').replace(/&/g, ' e '));
   const identity = item => JSON.stringify([artistKey(item.artist), normalizeText(item.title)]);
@@ -311,19 +311,17 @@
       if (!lyrics) throw new Error('Sem letra correspondente.');
       return lyrics;
     }));
-    const services = [[LRCLIB, 'lrclib'], [KARALYR, 'karalyr']];
     const requestSignal = requests.signal;
     try {
-      const exact = services.map(async ([base, source]) =>
-        (await fetchLrcByTrack(base, source, title, artist, requestSignal))?.lyrics);
-      if (['lrclib','karalyr'].includes(result.source) && result.id != null) {
-        const base = result.source === 'lrclib' ? LRCLIB : KARALYR;
-        exact.push(getJson(base + 'get/' + encodeURIComponent(result.id), 10000, requestSignal)
-          .then(record => pickBestMatch(mapLrcItems([record], result.source), title, artist)?.lyrics));
+      const exact = [fetchLrcByTrack(LRCLIB, 'lrclib', title, artist, requestSignal).then(item => item?.lyrics)];
+      if (result.source === 'lrclib' && result.id != null) {
+        exact.push(getJson(LRCLIB + 'get/' + encodeURIComponent(result.id), 10000, requestSignal)
+          .then(record => pickBestMatch(mapLrcItems([record], 'lrclib'), title, artist)?.lyrics));
       }
       if (result.artist) {
         const path = [result.artist, result.title].map(v => encodeURIComponent(v.replace(/\//g,' '))).join('/');
-        exact.push(getJson(LYRICS_OVH + 'v1/' + path, 10000, requestSignal)
+        // O endpoint de letras do Lyrics.ovh costuma responder 404 após ~5 s; não pode atrasar o erro.
+        exact.push(getJson(LYRICS_OVH + 'v1/' + path, 6000, requestSignal)
           .then(record => cleanLyrics(record?.lyrics || '')));
       }
       let lyrics;
@@ -331,10 +329,8 @@
       catch {
         if (signal.aborted) throw new Error('Busca cancelada.');
         // Título separado do artista recupera grafias alternativas de duplas e grupos.
-        lyrics = await firstText(services.map(async ([base, source]) => {
-          const items = await searchLrcCompatible(base, source, title, requestSignal);
-          return pickBestMatch(items, title, artist)?.lyrics;
-        }));
+        lyrics = await firstText([searchLrcCompatible(LRCLIB, 'lrclib', title, requestSignal)
+          .then(items => pickBestMatch(items, title, artist)?.lyrics)]);
       }
       remember(lyricsCache, key, lyrics);
       return lyrics;
@@ -361,11 +357,7 @@
     const ready = [], unchecked = [];
     items.forEach((item, index) => {
       const sub = [item.artist, item.album].filter(Boolean).join(' · ');
-      const color = item.source === 'lrclib'
-        ? '#244061'
-        : item.source === 'karalyr'
-          ? '#24524a'
-          : '#2b3a55';
+      const color = item.source === 'lrclib' ? '#244061' : '#2b3a55';
       const status = item.lyrics ? item.lyrics.split('\n').find(line => line.trim()) : 'Selecionar para carregar a letra';
       const card = `<button type="button" class="tile ${identity(item) === selectedKey ? 'sel' : ''}" data-i="${index}" style="--tc:${color}">
         <strong>${H.esc(item.title)}</strong>
@@ -399,7 +391,11 @@
     const saved = H.songs.all().filter(s => s.source === 'internet').map(s => ({
       title:s.title, artist:s.author || '', lyrics:s.lyrics, source:'local', _score:0
     }));
-    const found = [saved]; let pending = 3;
+    const sources = [
+      ['LRCLIB', () => searchLrcCompatible(LRCLIB,'lrclib',query,ctl.signal)],
+      ['Lyrics.ovh', () => searchLyricsOvh(query,ctl.signal)]
+    ];
+    const found = [saved]; let pending = sources.length;
     const failures = [];
     const refresh = () => {
       if (seq !== searchSeq || ctl.signal.aborted) return;
@@ -416,17 +412,12 @@
       if (results.length) renderResults(results,label);
       else {
         lead.textContent = pending ? 'Buscando por “' + query + '”…' : label;
-        list.textContent = pending ? '' : failures.length === 3 ?
+        list.textContent = pending ? '' : failures.length === sources.length ?
           'As fontes estão indisponíveis. Confira a conexão e tente novamente.' : 'Nenhuma correspondência. Tente outra palavra do título ou o nome do artista.';
       }
       if (!pending && results.length && !failures.length) remember(searchCache,key,{items:results,label,time:Date.now()});
     };
     refresh();
-    const sources = [
-      ['LRCLIB', () => searchLrcCompatible(LRCLIB,'lrclib',query,ctl.signal)],
-      ['Karalyr', () => searchLrcCompatible(KARALYR,'karalyr',query,ctl.signal)],
-      ['Lyrics.ovh', () => searchLyricsOvh(query,ctl.signal)]
-    ];
     await Promise.all(sources.map(async ([name,lookup]) => {
       try {
         try { found.push(await lookup()); }

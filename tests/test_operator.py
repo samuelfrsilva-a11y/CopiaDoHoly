@@ -365,6 +365,34 @@ class OperatorTest(unittest.TestCase):
         self.page.locator('#kqVerse').press('Enter')
         expect(screen.locator('.ref')).to_contain_text('Salmos 1:2')
 
+    def test_quick_arrows_only_move_verse_once_chapter_is_confirmed(self):
+        self.page.keyboard.press('F2')
+        self.page.locator('#bqmIn').fill('Salmos')
+        chapter, verse = self.page.locator('#kqChapter'), self.page.locator('#kqVerse')
+        chapter.fill('2')
+        chapter.press('Enter')
+        verse.fill('3')
+        # De volta ao campo do capítulo, ↑/↓ não alteram livro nem capítulo.
+        verse.press('ArrowLeft')
+        expect(chapter).to_be_focused()
+        chapter.press('ArrowDown')
+        expect(verse).to_have_value('4')
+        expect(verse).to_be_focused()
+        expect(chapter).to_have_value('2')
+        expect(self.page.locator('#bqmIn')).to_have_value('Salmos')
+        verse.press('ArrowUp')
+        verse.press('ArrowUp')
+        expect(verse).to_have_value('2')
+        self.page.locator('#bqmIn').focus()
+        self.page.locator('#bqmIn').press('ArrowUp')
+        expect(verse).to_have_value('1')
+        expect(chapter).to_have_value('2')
+        expect(self.page.locator('#bqmIn')).to_have_value('Salmos')
+        verse.press('ArrowUp')
+        expect(verse).to_have_value('1')
+        verse.press('Enter')
+        expect(self.page.locator('#kqPreview')).to_contain_text('Salmos 2:1')
+
     def test_popup_retry_and_fullscreen_button(self):
         panel = self.ctx.new_page()
         panel.add_init_script("""(() => {

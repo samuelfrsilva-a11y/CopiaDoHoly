@@ -11,12 +11,12 @@ const FILES = {
   "css/stage.css": "fab83c50248b0bdaf092f8e51fc351b87b6d3981781a0784c94f99b72c05ae11",
   "js/app.js": "7dad54e05c47e924b58c0a81b946cd1ed43c97b6091ca140ac8e3dca83cbcaf4",
   "js/auto.js": "e0442f19114b07a9876ca48a606051b7f4d6559ab77a1633b0478b04d6f69896",
-  "js/bible.js": "d5109ee76723172192297af52d5fb779808ae0bdc4610bfa7eddb1cff4ed14e4",
+  "js/bible.js": "0a7cbc2de0deb58575eae6298449824737a9fc6d6c59e2a26d79f1a605c75efa",
   "js/catalog.js": "d56214df8b3d586473ad3041f23f348a782843f6d0b57744d8750a00f344f431",
   "js/departamentos.js": "47780f15412ad1102f2dfce2e19240fa1a65a705e0bc4b4f673aead3dc2ed9dc",
   "js/desktop-link.js": "1a774670f54358b6467fd4d1239a5702a604c83a38ca78736ab135ed0244435b",
   "js/harpa.js": "35a2f21e224aafdf1b11a3a486b6023e065d40f178676af8b7ecb3efc10df3d3",
-  "js/internet.js": "e253dbc4e7423c505b0a142494bb4334b16b3172f6ccfab1f743aedd1d6af11d",
+  "js/internet.js": "9a0e229c4b8fb94673c087e4543b1f9ca1aa10e5dc8c8c6015c2947550bbb5c2",
   "js/library.js": "afda0268afbc185c617d8f80283da05bc02c28961c8e178572d1b8f6894e13e2",
   "js/offline.js": "54a72f5fed7051f193f45fd16594ecd8fbc082b70b3e314d4ff258a4ce3f41b5",
   "js/projection.js": "58273d5995badb0e2718d1d5d398875f090a704cc27c15c54a2af8147d6c10b0",
@@ -28,7 +28,7 @@ const FILES = {
   "js/wallpaper.js": "d7cb36140c4108e52ee2c15e91b147384419295abc5e70af613196aae3c72ba7"
 };
 const PREFIX = 'ad-kasper-shell:' + self.registration.scope + ':';
-const CACHE = PREFIX + '8587d0a6e5ffd72116';
+const CACHE = PREFIX + '82c2d338d860dbef5a';
 const ROOT = self.registration.scope;
 const urls = new Map(Object.entries(FILES).map(([path, hash]) => [new URL(path, ROOT).href, hash]));
 

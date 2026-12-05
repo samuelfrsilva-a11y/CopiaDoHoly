@@ -442,7 +442,20 @@
       if (busy) return; busy = true;
       close(); await H.bible.goto({bi, ch, v1:a, v2:b}, project);
     }
+    // Como no Holyrics: com livro e capítulo já confirmados, ↑/↓ só aumentam ou
+    // diminuem o versículo, de qualquer campo, sem voltar nem alterar livro ou capítulo.
+    function stepVerse(d) {
+      const max = verseCount();
+      if (!max) return;
+      const found = /\d+/.exec(fields[2].value);
+      const current = found ? Number(found[0]) : 0;
+      resetPreview();
+      fields[2].value = String(current < 1 || current > max ? (d > 0 ? 1 : max) : Math.max(1, Math.min(max, current + d)));
+      say('');
+      if (document.activeElement !== fields[2]) focus(2);
+    }
     function move(i, d) {
+      if (bi !== null && ch !== null) { stepVerse(d); return; }
       resetAfter(i);
       if (i === 0) {
         if (!matches.length) { say('Nenhum livro encontrado.', true); return; }
