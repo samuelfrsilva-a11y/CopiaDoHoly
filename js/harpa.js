@@ -38,12 +38,12 @@
         try { data = H.catalog.hymns(imp); } catch (error) { H.toast(error.message); }
       }
       lib = H.library(H.$('#pane-harpa'), {
-        placeholder: 'Digite o número ou o título do hino e tecle Enter para projetar',
+        placeholder: 'Digite o número, o título ou um trecho do hino e tecle Enter para projetar',
         min: 128, kind: 'song', idPrefix: 'harpa',
         chips, empty: 'Importe uma Harpa em JSON para preparar os hinos.',
         items: () => {
           const favorites = new Set(favs());
-          return data.map((h) => ({ key: h.numero, label: `${h.numero}. ${h.titulo}`, search: `${h.numero} ${h.titulo}`, sub: `Harpa Cristã${favorites.has(h.numero) ? ' · ★ favorito' : ''}`, color: hue(h.numero), data: h, favorite: favorites.has(h.numero) }));
+          return data.map((h) => ({ key: h.numero, label: `${h.numero}. ${h.titulo}`, search: `${h.numero} ${h.titulo}`, text: [...(h.estrofes || []), h.coro || ''].join('\n'), sub: `Harpa Cristã${favorites.has(h.numero) ? ' · ★ favorito' : ''}`, color: hue(h.numero), data: h, favorite: favorites.has(h.numero) }));
         },
         tile: (i) => `<b>${i.data.numero}${i.favorite ? ' ★' : ''}</b><small>${H.esc(i.data.titulo)}</small>`,
         toSlides: (h) => H.buildSlides(toStanzas(h), `Harpa Cristã ${h.numero} – ${h.titulo}`, H.state.style.repeatChorus),

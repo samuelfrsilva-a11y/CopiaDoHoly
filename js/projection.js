@@ -47,15 +47,106 @@
   let sentDeck;
   let nativeOutput = false, lastContact = 0;
   let waitingForState = true;
+  // Tela cheia da saída no projetor, como no Holyrics: sem levar o mouse até a segunda tela.
+  let outputFullscreen = false;
+  let autoFullscreen = true;
+  let screenDetails = null;
   H.projWin = null;
   H.live = null;
 
   function status(label, connected = false) {
     const pill = H.$('#projStatus');
     pill.classList.toggle('on', connected);
-    pill.title = label;
+    pill.title = connected && !outputFullscreen && screen.isExtended
+      ? label + '. Clique em qualquer lugar do painel para a projeção ocupar o projetor.' : label;
     pill.querySelector('span').textContent = label;
     H.$('#btnProj .btn-label').textContent = connected ? 'Ver projeção' : 'Abrir projeção';
+  }
+
+  // ---------- Segunda tela ----------
+  // Com a permissão "gerenciar janelas" (Window Management API), a saída abre direto no projetor.
+  let askedScreens = false;
+  async function loadScreens(ask) {
+    if (screenDetails) return screenDetails;
+    if (!window.getScreenDetails || !screen.isExtended) return null;
+    try {
+      const { state } = await navigator.permissions.query({ name: 'window-management' });
+      // O navegador pergunta uma única vez por abertura do painel, mesmo se o aviso for fechado.
+      if (state !== 'granted' && !(ask && state === 'prompt' && !askedScreens)) return null;
+      askedScreens = true;
+      screenDetails = await window.getScreenDetails();
+    } catch { return null; }
+    return screenDetails;
+  }
+  // Tela do projetor: outra tela que não a do painel, de preferência externa.
+  function outputScreen() {
+    if (!screenDetails) return null;
+    const others = screenDetails.screens.filter(s => s !== screenDetails.currentScreen);
+    return others.find(s => !s.isInternal) || others.find(s => !s.isPrimary) || others[0] || null;
+  }
+  function outputBounds(target) {
+    return `left=${target.availLeft},top=${target.availTop},width=${target.availWidth},height=${target.availHeight}`;
+  }
+  // A saída está em outra tela quando o centro da janela fica fora da tela do painel.
+  function outputOnOtherScreen() {
+    const output = H.projWin;
+    if (nativeOutput || !output || output.closed || screen.isExtended === false) return false;
+    try {
+      const own = screenDetails?.currentScreen;
+      const left = own ? own.left : (screen.availLeft ?? 0), top = own ? own.top : (screen.availTop ?? 0);
+      const width = own ? own.width : screen.width, height = own ? own.height : screen.height;
+      const x = output.screenX + output.outerWidth / 2, y = output.screenY + output.outerHeight / 2;
+      return x < left || x >= left + width || y < top || y >= top + height;
+    } catch { return false; }
+  }
+  function placeOutput() {
+    const target = outputScreen(), output = H.projWin;
+    if (!target || !output || output.closed) return false;
+    try {
+      output.moveTo(target.availLeft, target.availTop);
+      output.resizeTo(target.availWidth, target.availHeight);
+      return true;
+    } catch { return false; }
+  }
+  // Espera o sistema concluir a mudança de tela antes de pedir a tela cheia.
+  async function settled() {
+    for (let i = 0; i < 12; i++) {
+      if (outputOnOtherScreen()) return true;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    return false;
+  }
+  // Nunca cobre a tela do painel. Com um clique recente no painel, o Chrome e o Edge transferem
+  // a permissão de tela cheia para a janela de projeção (Capability Delegation). Sem clique,
+  // o pedido só funciona quando o navegador libera a tela cheia automática para o site.
+  function askFullscreen() {
+    const output = H.projWin;
+    if (!ready || outputFullscreen || !outputOnOtherScreen()) return false;
+    const message = { app: 'ad-kasper', session, type: 'fullscreen' };
+    if (navigator.userActivation?.isActive && target !== '*') {
+      try { output.postMessage(message, { targetOrigin: target, delegate: 'fullscreen' }); return true; }
+      catch { /* Sem clique válido ou sem suporte à delegação. */ }
+    }
+    output.postMessage(message, target);
+    return true;
+  }
+  async function fillProjector(ask) {
+    if (!ready || nativeOutput || outputFullscreen || !H.projWin || H.projWin.closed) return false;
+    if (!outputOnOtherScreen()) {
+      if (!(await loadScreens(ask)) || !placeOutput() || !(await settled())) return false;
+    }
+    return askFullscreen();
+  }
+  let gestureBusy = false;
+  async function afterGesture() {
+    if (gestureBusy || !autoFullscreen || !navigator.userActivation?.isActive) return;
+    gestureBusy = true;
+    try { await fillProjector(true); } finally { gestureBusy = false; }
+  }
+  function setOutputFullscreen(value) {
+    if (outputFullscreen && !value) autoFullscreen = false; // O operador saiu da tela cheia de propósito.
+    outputFullscreen = value;
+    if (ready) status('Projeção conectada', true);
   }
 
   function sendFrame() {
@@ -119,8 +210,12 @@
         H.live = m.frame.deck || null;
         waitingForState = false;
       }
+      outputFullscreen = !!m.fullscreen;
+      autoFullscreen = true;
       status('Projeção conectada', true); H.send();
-    } else if (m.type === 'key' && ready) H.remoteKey?.(m.key);
+      if (!native) fillProjector(false);
+    } else if (m.type === 'screen' && ready) setOutputFullscreen(!!m.fullscreen);
+    else if (m.type === 'key' && ready) H.remoteKey?.(m.key);
     else if (m.type === 'tick' && ready) H.emit('tick');
     else if (m.type === 'bye' && native) {
       nativeOutput = ready = false; status('Projeção fechada');
@@ -139,6 +234,7 @@
     if (H.projWin?.closed || (nativeOutput && Date.now() - lastContact > 15000)) {
       nativeOutput = false;
       ready = false;
+      outputFullscreen = false;
       H.projWin = null;
       status('Projeção fechada');
     }
@@ -150,10 +246,19 @@
       if (!automatic) H.desktop.send({app:'ad-kasper',session,type:'focus'});
       return;
     }
-    if (H.projWin && !H.projWin.closed) { if (!automatic) H.projWin.focus(); return; }
+    if (H.projWin && !H.projWin.closed) {
+      if (automatic) return;
+      // "Ver projeção": leva a saída para o projetor em tela cheia; já em tela cheia, só a mostra.
+      if (outputFullscreen || !ready) H.projWin.focus();
+      else if (outputOnOtherScreen()) askFullscreen();
+      else if (!(await fillProjector(true)) && !H.projWin.closed) H.projWin.focus();
+      return;
+    }
     const url = new URL('projetor.html', location.href);
     url.hash = session;
-    const output = window.open(url.href, '_blank', 'popup,fullscreen=yes,width=1280,height=720');
+    // Já autorizado: a janela nasce na tela do projetor (sem pedir nada antes do window.open).
+    const placed = (await loadScreens(false)) && outputScreen();
+    const output = window.open(url.href, '_blank', 'popup,' + (placed ? outputBounds(placed) : 'width=1280,height=720'));
     if (!output) {
       blocked = true;
       status('Aguardando interação');
@@ -163,32 +268,28 @@
     blocked = false;
     H.projWin = output;
     ready = false;
+    outputFullscreen = false;
     status('Conectando…');
-    try {
-      if (!window.getScreenDetails) return;
-      if (automatic) {
-        const perm = await navigator.permissions.query({name:'window-management'});
-        if (perm.state !== 'granted') return;
-      }
-      const detail = await window.getScreenDetails();
-      const screen = detail.screens.find(s => s !== detail.currentScreen);
-      if (screen && !output.closed) {
-        output.moveTo(screen.availLeft, screen.availTop);
-        output.resizeTo(screen.availWidth, screen.availHeight);
-      }
-    } catch { /* O operador pode deslocar a janela e usar F para tela cheia. */ }
+    // Pelo botão, pede a permissão de janelas uma vez e move a saída para o projetor.
+    if (!placed && !automatic && (await loadScreens(true)) && !output.closed) placeOutput();
   };
   H.startOutput = () => {
     if (H.desktop) return; // O iniciador abre diretamente a janela de saída.
     const reload = performance.getEntriesByType('navigation')[0]?.type === 'reload';
     if (reload) setTimeout(() => { if (!ready && !H.projWin) H.openProjection(true); }, 1800);
     else H.openProjection(true);
-    function retry(event) {
-      if (!blocked || !event.isTrusted || !navigator.userActivation?.isActive || event.target.closest?.('#btnProj')) return;
-      blocked = false;
-      H.openProjection(true);
+    function gesture(event) {
+      if (!event.isTrusted || event.target.closest?.('#btnProj')) return;
+      if (blocked) {
+        if (!navigator.userActivation?.isActive) return;
+        blocked = false;
+        H.openProjection(true);
+        return;
+      }
+      // Depois das ações do próprio clique: o primeiro clique ou tecla no painel põe a saída em tela cheia.
+      if (ready && !outputFullscreen && autoFullscreen) setTimeout(afterGesture, 0);
     }
-    document.addEventListener('click', retry, {capture:true});
-    document.addEventListener('keydown', retry, {capture:true});
+    document.addEventListener('click', gesture, {capture:true});
+    document.addEventListener('keydown', gesture, {capture:true});
   };
 })();

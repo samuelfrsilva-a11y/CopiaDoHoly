@@ -24,12 +24,15 @@
 
   function identify() {
     const frame = state._fromPanel ? { slide: state.slide, screen: state.screen, deck } : null;
-    tell('hello', { frame });
+    tell('hello', { frame, fullscreen: !!document.fullscreenElement });
   }
   function receive(m) {
     if (m?.app !== 'ad-kasper' || m.session !== session) return;
     if (m.type === 'focus') window.focus();
     if (m.type === 'identify') identify();
+    // O painel só pede quando esta janela está no projetor. A chamada precisa ser imediata
+    // para aproveitar a permissão de tela cheia que o clique no painel transferiu.
+    if (m.type === 'fullscreen') enterFullscreen(false);
     if (m.type === 'state') {
       if (Object.hasOwn(m, 'deck')) deck = m.deck;
       if (!m.cursor) deck = null;
@@ -93,10 +96,13 @@
     clearTimeout(hintTimer);
     hintTimer = setTimeout(hideHint, 4500);
   };
+  // A tela cheia automática é decidida pelo painel, que sabe se esta janela está no projetor
+  // ou na mesma tela do operador (onde ela cobriria o painel).
   if (H.desktop) hideHint();
-  else { reveal(); enterFullscreen(false); }
+  else reveal();
   addEventListener('pointermove', reveal);
   document.addEventListener('fullscreenchange', () => {
     if (document.fullscreenElement) hideHint(); else reveal();
+    tell('screen', { fullscreen: !!document.fullscreenElement });
   });
 })();

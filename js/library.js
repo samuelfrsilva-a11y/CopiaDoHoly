@@ -131,6 +131,21 @@
   }
   H.rail = makeRail();
 
+  // ---------- Busca da biblioteca ----------
+  // Ignora acentos, pontuação e quebras de linha: "meu jesus maravilhoso" acha "Meu Jesus, maravilhoso".
+  const searchKey = (s) => H.norm(s).replace(/[^a-z0-9]+/g, ' ').trim();
+  // A letra normalizada fica guardada por item para não refazer o trabalho a cada tecla.
+  const textKeys = new WeakMap();
+  const textKey = (i) => {
+    if (!i.text) return '';
+    const owner = i.data && typeof i.data === 'object' ? i.data : null;
+    const hit = owner && textKeys.get(owner);
+    if (hit && hit.raw === i.text) return hit.key;
+    const key = searchKey(i.text);
+    if (owner) textKeys.set(owner, { raw: i.text, key });
+    return key;
+  };
+
   // ---------- Biblioteca em grade (Harpa, Louvores) ----------
   // o = { placeholder, min, items(), tile(item), chips:[{id,label,pick(items)}], toSlides(data),
   //       actions(it), onAction(a,it), onSelect(it), tools(el) }
@@ -142,11 +157,16 @@
     if (o.tools) o.tools(tools);
 
     const view = () => {
-      const all = o.items(), t = H.norm(q.value.trim());
+      const all = o.items(), t = searchKey(q.value);
       if (t) {
-        const items = all.filter((i) => H.norm(i.search || i.label).includes(t));
+        // Primeiro número, título ou autor; depois os itens que têm o trecho na letra.
+        const items = [], byText = [];
+        for (const i of all) {
+          if (searchKey(i.search || i.label).includes(t)) items.push(i);
+          else if (textKey(i).includes(t)) byText.push(i);
+        }
         items.sort((a, b) => (String(a.key) === t ? -1 : 0) - (String(b.key) === t ? -1 : 0));
-        return { items, searching: true, total: all.length };
+        return { items: items.concat(byText), searching: true, total: all.length };
       }
       const c = o.chips && o.chips.find((x) => x.id === chip);
       return { items: c ? c.pick(all) : all, searching: false, total: all.length };

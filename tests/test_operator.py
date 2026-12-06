@@ -1,5 +1,6 @@
 """Regressão do palco, do acervo e dos roteiros em duas janelas Chromium reais."""
 import json
+import re
 import os
 import threading
 import unittest
@@ -52,6 +53,8 @@ class OperatorTest(unittest.TestCase):
         self.ctx.on('page', lambda p: p.on('pageerror', lambda err: self.errors.append(str(err))))
         self.ctx.route('https://cdn.jsdelivr.net/**', lambda r: r.fulfill(
             json=edition(r.request.url.split('/')[-1][:3]), headers={'access-control-allow-origin':'*'}))
+        # Busca por trecho (Letras.mus.br) sem rede nos testes; cada teste pode substituir.
+        self.letras([], {})
         self.page = self.ctx.new_page()
         self.page.goto(self.url)
         expect(self.page.locator('#bStatus')).to_contain_text('disponível offline')
@@ -62,6 +65,13 @@ class OperatorTest(unittest.TestCase):
 
     def tab(self, name):
         self.page.locator(f'#tabs [data-tab="{name}"]').click()
+
+    def letras(self, docs, highlighting):
+        """Simula o autocompletar do Letras.mus.br, que responde em JSONP."""
+        body = json.dumps({'response': {'numFound': len(docs), 'docs': docs}, 'highlighting': highlighting})
+        self.ctx.route('https://solr.sscdn.co/**', lambda r: r.fulfill(
+            body='LetrasSug(' + body + ')',
+            headers={'access-control-allow-origin': '*', 'content-type': 'application/json;charset=utf-8'}))
 
     def output(self, panel=None):
         panel = panel or self.page
@@ -115,10 +125,18 @@ class OperatorTest(unittest.TestCase):
         self.page.keyboard.press('F2')
         book = self.page.locator('#bqmIn')
         book.fill('s')
+        expect(self.page.locator('#kqOptions button[aria-pressed="true"]')).to_have_text('Salmos (Sl)')
+        # ↓ escolhe o livro destacado e passa ao capítulo.
         book.press('ArrowDown')
-        book.press('Enter')
         inputs = self.page.locator('.kq-fields input')
-        inputs.nth(1).press('ArrowDown')
+        expect(inputs.nth(1)).to_be_focused()
+        expect(book).to_have_value('Salmos')
+        # Sem capítulo, ↓ não avança nem inventa um número.
+        self.page.keyboard.press('ArrowDown')
+        expect(inputs.nth(1)).to_be_focused()
+        expect(inputs.nth(1)).to_have_value('')
+        expect(self.page.locator('#kqHint')).to_contain_text('Escolha um capítulo')
+        inputs.nth(1).fill('1')
         inputs.nth(1).press('Enter')
         expect(self.page.locator('#preview .txt')).to_have_count(0)
         inputs.nth(2).fill('2-3')
@@ -342,56 +360,180 @@ class OperatorTest(unittest.TestCase):
         self.output().keyboard.press('a')
         self.assertFalse(self.page.evaluate('H.auto.running'))
 
-    def test_quick_arrows_change_prepared_verse(self):
+    def test_quick_arrows_switch_between_fields(self):
         screen = self.output()
         self.hymn(1,True)
-        self.page.keyboard.press('F2')
-        self.page.locator('#bqmIn').fill('Salmos')
-        self.page.locator('#kqChapter').press('ArrowDown')
-        self.page.locator('#kqChapter').press('ArrowRight')
-        self.page.locator('#kqVerse').press('ArrowLeft')
-        expect(self.page.locator('#kqChapter')).to_be_focused()
-        self.page.locator('#kqChapter').press('ArrowLeft')
-        expect(self.page.locator('#bqmIn')).to_be_focused()
-        self.page.locator('#bqmIn').press('ArrowRight')
-        self.page.locator('#kqChapter').press('ArrowRight')
-        self.page.locator('#kqVerse').press('ArrowDown')
-        self.page.locator('#kqVerse').press('Enter')
-        expect(self.page.locator('#kqPreview')).to_contain_text('Salmos 1:1')
-        self.page.locator('#kqVerse').press('ArrowDown')
-        expect(self.page.locator('#kqPreview')).to_be_hidden()
-        self.page.locator('#kqVerse').press('Enter')
-        expect(screen.locator('.ref')).to_contain_text('Harpa Cristã 1 ')
-        self.page.locator('#kqVerse').press('Enter')
-        expect(screen.locator('.ref')).to_contain_text('Salmos 1:2')
-
-    def test_quick_arrows_only_move_verse_once_chapter_is_confirmed(self):
-        self.page.keyboard.press('F2')
-        self.page.locator('#bqmIn').fill('Salmos')
-        chapter, verse = self.page.locator('#kqChapter'), self.page.locator('#kqVerse')
-        chapter.fill('2')
-        chapter.press('Enter')
-        verse.fill('3')
-        # De volta ao campo do capítulo, ↑/↓ não alteram livro nem capítulo.
-        verse.press('ArrowLeft')
+        keys = self.page.keyboard
+        book, chapter, verse = (self.page.locator(s) for s in ('#bqmIn', '#kqChapter', '#kqVerse'))
+        keys.press('F2')
+        expect(book).to_be_focused()
+        keys.type('sa')
         expect(chapter).to_be_focused()
-        chapter.press('ArrowDown')
-        expect(verse).to_have_value('4')
+        keys.type('2')
+        keys.press('ArrowDown')
         expect(verse).to_be_focused()
+        keys.type('3')
+        # ↑ volta campo a campo até o livro e para no topo, sem apagar nada.
+        keys.press('ArrowUp')
+        expect(chapter).to_be_focused()
+        keys.press('ArrowUp')
+        expect(book).to_be_focused()
+        keys.press('ArrowUp')
+        expect(book).to_be_focused()
+        expect(book).to_have_value('Salmos')
         expect(chapter).to_have_value('2')
-        expect(self.page.locator('#bqmIn')).to_have_value('Salmos')
-        verse.press('ArrowUp')
-        verse.press('ArrowUp')
-        expect(verse).to_have_value('2')
-        self.page.locator('#bqmIn').focus()
-        self.page.locator('#bqmIn').press('ArrowUp')
-        expect(verse).to_have_value('1')
+        expect(verse).to_have_value('3')
+        # ↓ desce até o versículo e para no último campo, sem mudar o número.
+        keys.press('ArrowDown')
+        expect(chapter).to_be_focused()
+        keys.press('ArrowDown')
+        expect(verse).to_be_focused()
+        keys.press('ArrowDown')
+        expect(verse).to_be_focused()
+        expect(verse).to_have_value('3')
         expect(chapter).to_have_value('2')
-        expect(self.page.locator('#bqmIn')).to_have_value('Salmos')
-        verse.press('ArrowUp')
-        expect(verse).to_have_value('1')
-        verse.press('Enter')
-        expect(self.page.locator('#kqPreview')).to_contain_text('Salmos 2:1')
+        keys.press('Enter')
+        expect(self.page.locator('#kqPreview')).to_contain_text('Salmos 2:3')
+        # Navegar entre os campos mantém a conferência preparada.
+        keys.press('ArrowUp')
+        keys.press('ArrowDown')
+        expect(self.page.locator('#kqPreview')).to_be_visible()
+        expect(screen.locator('.ref')).to_contain_text('Harpa Cristã 1 ')
+        keys.press('Enter')
+        expect(screen.locator('.ref')).to_contain_text('Salmos 2:3')
+
+    def test_internet_finds_song_by_lyric_excerpt(self):
+        from urllib.parse import parse_qs, urlsplit
+        headers = {'access-control-allow-origin':'*'}
+        lyrics = 'Mestre, eu preciso de um milagre\nTransforma minha vida\n\nSegunda estrofe'
+        def lrc(route):
+            q = parse_qs(urlsplit(route.request.url).query)
+            exact = q.get('track_name') == ['Ressuscita-me'] and q.get('artist_name') == ['Aline Barros']
+            route.fulfill(json=[{'id':7, 'trackName':'Ressuscita-me', 'artistName':'Aline Barros',
+                                 'plainLyrics':lyrics}] if exact else [], headers=headers)
+        self.ctx.route('https://lrclib.net/**', lrc)
+        self.ctx.route('https://api.lyrics.ovh/**', lambda r: r.fulfill(json={'data':[]}, headers=headers))
+        self.letras([
+            {'t':'2', 'id':'mus1', 'txt':'Ressuscita-me', 'art':'Aline Barros', 'h':900},
+            {'t':'2', 'id':'mus2', 'txt':'Eu Quero Ver o Seu Milagre', 'art':'Damares', 'h':50},
+            {'t':'3', 'id':'alb1', 'txt':'Ressuscita-me', 'art':'Coletânea'},
+        ], {'mus1': {'letra': ['<b>Mestre</b>, <b>eu</b> <b>preciso</b> <b>de</b> <b>um</b> <b>milagre</b>\nTransforma minha']},
+            'mus2': {'letra': [' quero ver o Seu <b>milagre</b>, Filho <b>de</b> Davi']}})
+        self.tab('internet')
+        self.page.locator('#iQuery').fill('mestre eu preciso de um milagre')
+        self.page.locator('#iGo').click()
+        ready = self.page.locator('#iList > .tile')
+        expect(ready).to_have_count(1)
+        expect(ready).to_contain_text('Ressuscita-me')
+        expect(ready).to_contain_text('“Mestre, eu preciso de um milagre”')
+        # Música que só tem uma palavra em comum com o trecho não aparece.
+        expect(self.page.locator('#iList')).not_to_contain_text('Damares')
+        expect(self.page.locator('#iList')).not_to_contain_text('Coletânea')
+        ready.click()
+        expect(self.page.locator('#iPreview pre')).to_have_text(lyrics)
+        expect(self.output().locator('.txt')).to_have_count(0)
+
+    def test_lrclib_limit_is_respected_and_retried(self):
+        import time
+        headers = {'access-control-allow-origin':'*', 'access-control-expose-headers':'Retry-After'}
+        calls = []
+        def lrc(route):
+            calls.append((time.monotonic(), route.request.url))
+            if len(calls) == 1:
+                # O primeiro pedido recebe "limite atingido"; o app espera e repete o mesmo pedido.
+                route.fulfill(status=429, json={'message':'Too Many Requests'}, headers={**headers, 'retry-after':'0'})
+            else:
+                route.fulfill(json=[], headers=headers)
+        self.ctx.route('https://lrclib.net/**', lrc)
+        self.ctx.route('https://api.lyrics.ovh/**', lambda r: r.fulfill(json={'data':[]}, headers=headers))
+        self.letras([{'t':'2', 'id':f'm{i}', 'txt':f'Cântico de ensaio {i}', 'art':f'Grupo {i}', 'h':10}
+                     for i in range(5)], {})
+        self.tab('internet')
+        self.page.locator('#iQuery').fill('cântico de ensaio')
+        self.page.locator('#iGo').click()
+        lead = self.page.locator('#iLead')
+        # O Letras entra com no máximo 4 candidatos por busca.
+        expect(lead).to_contain_text('4 resultados', timeout=20000)
+        expect(lead).not_to_contain_text('consultando', timeout=20000)
+        expect(lead).not_to_contain_text('indisponível')
+        urls = [url for _, url in calls]
+        # A consulta recusada foi repetida, e a busca inteira ficou no orçamento:
+        # direta + repetição + título + 2 variações + letra de 3 candidatos.
+        self.assertEqual(urls.count(urls[0]), 2)
+        self.assertLessEqual(len(calls), 8)
+        # Depois do 429, as consultas seguem no ritmo de ~1 por segundo em vez de serem recusadas.
+        after = [t for t, _ in calls[1:]]
+        self.assertGreaterEqual(after[-1] - after[0], 0.9 * (len(after) - 1))
+
+    def test_excerpt_without_full_lyrics_stays_unconfirmed(self):
+        headers = {'access-control-allow-origin':'*'}
+        self.ctx.route('https://lrclib.net/**', lambda r: r.fulfill(json=[], headers=headers))
+        self.ctx.route('https://api.lyrics.ovh/**', lambda r: r.fulfill(
+            json={'data':[]} if '/suggest/' in r.request.url else {'error':'No lyrics found'},
+            status=200 if '/suggest/' in r.request.url else 404, headers=headers))
+        self.letras([{'t':'2', 'id':'mus9', 'txt':'Lugar Secreto', 'art':'Gabriela Rocha', 'h':10}],
+                    {'mus9': {'letra': ['<b>Tu</b> <b>és</b> <b>tudo</b> <b>o</b> <b>que</b> <b>eu</b> <b>mais</b> <b>quero</b>\nO meu fôlego']}})
+        self.tab('internet')
+        self.page.locator('#iQuery').fill('tu és tudo o que eu mais quero')
+        self.page.locator('#iQuery').press('Enter')
+        expect(self.page.locator('#iLead')).to_contain_text('0 com letra disponível')
+        expect(self.page.locator('#iLead')).not_to_contain_text('consultando')
+        self.page.locator('#iList summary').click()
+        unconfirmed = self.page.locator('#iList details .tile')
+        expect(unconfirmed).to_contain_text('Lugar Secreto')
+        expect(unconfirmed).to_contain_text('“Tu és tudo o que eu mais quero”')
+        unconfirmed.click()
+        expect(self.page.locator('#iPreview [data-send]')).to_be_disabled()
+        expect(self.page.locator('#iPreview pre')).to_have_text('A fonte não forneceu a letra desta gravação.')
+
+    def test_excerpt_cut_short_by_the_source_still_matches(self):
+        headers = {'access-control-allow-origin':'*'}
+        self.ctx.route('https://lrclib.net/**', lambda r: r.fulfill(json=[], headers=headers))
+        self.ctx.route('https://api.lyrics.ovh/**', lambda r: r.fulfill(
+            json={'data':[]} if '/suggest/' in r.request.url else {'error':'No lyrics found'},
+            status=200 if '/suggest/' in r.request.url else 404, headers=headers))
+        # O trecho devolvido pelo Letras termina antes de "mandar", a última palavra digitada.
+        self.letras([
+            {'t':'2', 'id':'mus1', 'txt':'Chuvas de Graça - 1', 'art':'Harpa Cristã', 'h':500},
+            {'t':'2', 'id':'mus2', 'txt':'Outro Louvor', 'art':'Outro Grupo', 'h':900},
+        ], {'mus1': {'letra': ['<b>Deus</b> <b>prometeu</b>, <b>com</b> <b>certeza</b>\r\n<b>Chuvas</b> <b>de</b> <b>graça</b>']},
+            'mus2': {'letra': ['Hoje <b>Deus</b> mandou <b>chuvas</b> no sertão']}})
+        self.tab('internet')
+        self.page.locator('#iQuery').fill('deus prometeu com certeza chuvas de graça mandar')
+        self.page.locator('#iGo').click()
+        lead = self.page.locator('#iLead')
+        expect(lead).to_contain_text('1 resultado')
+        expect(lead).not_to_contain_text('consultando')
+        self.page.locator('#iList summary').click()
+        tile = self.page.locator('#iList details .tile')
+        expect(tile).to_have_count(1)
+        expect(tile).to_contain_text('Chuvas de Graça - 1')
+        expect(tile).to_contain_text('“Deus prometeu, com certeza”')
+
+    def test_harpa_and_songs_search_lyrics_excerpt(self):
+        self.tab('harpa')
+        search = self.page.locator('#pane-harpa .lib-q')
+        tiles = self.page.locator('#pane-harpa .tile')
+        # Trecho do coro do hino 1 ("Chuvas pedimos, Senhor;"), sem a pontuação.
+        search.fill('chuvas pedimos senhor')
+        expect(tiles.first).to_have_attribute('data-k', '1')
+        # O número continua tendo prioridade sobre a letra.
+        search.fill('15')
+        expect(tiles.first).to_have_attribute('data-k', '15')
+        search.fill('deus prometeu com certeza')
+        search.press('Enter')
+        expect(self.page.locator('#preview .ref')).to_contain_text('Harpa Cristã 1 ')
+        self.tab('louvores')
+        self.page.locator('[data-t="new"]').click()
+        self.page.locator('#sT').fill('Cântico de ensaio')
+        self.page.locator('#sL').fill('Primeira linha, com vírgula\nSegunda linha\n\nOutra estrofe')
+        self.page.locator('#sSave').click()
+        songs = self.page.locator('#pane-louvores .lib-q')
+        songs.fill('com virgula segunda linha')
+        expect(self.page.locator('#pane-louvores .tile')).to_have_count(1)
+        expect(self.page.locator('#pane-louvores .tile')).to_contain_text('Cântico de ensaio')
+        songs.fill('linha que nao existe')
+        expect(self.page.locator('#pane-louvores .tile')).to_have_count(0)
 
     def test_popup_retry_and_fullscreen_button(self):
         panel = self.ctx.new_page()
@@ -441,6 +583,153 @@ class OperatorTest(unittest.TestCase):
         self.tab('departamentos')
         expect(self.page.locator('.dep-heading')).to_be_visible()
         self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+
+SCREENS = "{0,0 1366x768 label='Notebook'}{1366,0 1280x720 label='Projetor'}"
+# As consultas do Playwright contam como interação do usuário. Aqui só cliques e teclas de verdade
+# valem como interação no painel, como acontece no navegador do operador.
+REAL_ACTIVATION = """(() => {
+  const real = navigator.userActivation;
+  if (!real) return;
+  let last = -Infinity;
+  const mark = event => { if (event.isTrusted) last = performance.now(); };
+  addEventListener('pointerdown', mark, true);
+  addEventListener('keydown', mark, true);
+  Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => ({
+    get isActive() { return real.isActive && performance.now() - last < 5000; },
+    get hasBeenActive() { return real.hasBeenActive; }
+  }) });
+})();"""
+
+
+class TwoScreensTest(unittest.TestCase):
+    """Projetor em Win + P → Estender: o Chromium emula o notebook e o projetor à direita."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietServer, directory=ROOT.parent))
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.origin = f"http://127.0.0.1:{cls.server.server_port}"
+        cls.url = f"{cls.origin}/{ROOT.name}/"
+        cls.driver = sync_playwright().start()
+        args = ["--no-sandbox", "--disable-dev-shm-usage", "--screen-info=" + SCREENS]
+        binary = os.getenv("CHROMIUM_BINARY")
+        try:
+            # O modo headless novo do Chromium emula várias telas; o "headless shell" pode não emular.
+            cls.browser = (cls.driver.chromium.launch(executable_path=binary, args=args) if binary
+                           else cls.driver.chromium.launch(channel="chromium", args=args))
+        except Exception:
+            cls.browser = cls.driver.chromium.launch(args=args)
+        # Sem viewport emulado (ele esconde a segunda tela) e em página segura, onde a API existe.
+        probe = cls.browser.new_page(no_viewport=True)
+        probe.goto(cls.origin + "/")
+        extended = probe.evaluate("screen.isExtended === true")
+        probe.close()
+        if not extended:
+            cls.tearDownClass()
+            raise unittest.SkipTest("Este Chromium não emula duas telas (--screen-info).")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.driver.stop()
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def setUp(self):
+        self.ctx = self.browser.new_context(viewport=None)
+        self.ctx.add_init_script(REAL_ACTIVATION)
+        self.errors = []
+        self.ctx.on('page', lambda p: p.on('pageerror', lambda err: self.errors.append(str(err))))
+        self.ctx.route('https://cdn.jsdelivr.net/**', lambda r: r.fulfill(
+            json=edition(r.request.url.split('/')[-1][:3]), headers={'access-control-allow-origin':'*'}))
+
+    def tearDown(self):
+        self.ctx.close()
+        self.assertEqual(self.errors, [])
+
+    def open_panel(self, *permissions):
+        """Abre o painel; 'janelas' e 'tela-cheia' simulam as permissões dadas pelo navegador."""
+        panel = self.ctx.new_page()
+        context_id = self.ctx.new_cdp_session(panel).send('Target.getTargetInfo')['targetInfo']['browserContextId']
+        cdp = self.browser.new_browser_cdp_session()
+        if 'janelas' in permissions:
+            cdp.send('Browser.grantPermissions', {'permissions': ['windowManagement'], 'origin': self.origin,
+                                                  'browserContextId': context_id})
+        if 'tela-cheia' in permissions:
+            cdp.send('Browser.setPermission', {'permission': {'name': 'fullscreen', 'allowWithoutGesture': True},
+                                               'setting': 'granted', 'origin': self.origin,
+                                               'browserContextId': context_id})
+        panel.goto(self.url)
+        expect(panel.locator('#projStatus')).to_contain_text('conectada')
+        output = next(p for p in self.ctx.pages if p.url.split('#')[0].endswith('/projetor.html'))
+        return panel, output
+
+    @staticmethod
+    def window(page):
+        return page.evaluate("({x: screenX, w: outerWidth, h: outerHeight, full: !!document.fullscreenElement})")
+
+    def test_output_opens_on_projector_and_first_click_fills_it(self):
+        panel, output = self.open_panel('janelas')
+        self.assertEqual(self.window(output), {'x': 1366, 'w': 1280, 'h': 720, 'full': False})
+        # Um clique comum no painel, sem levar o mouse até o projetor.
+        panel.locator('#tabs [data-tab=harpa]').click()
+        output.wait_for_function('!!document.fullscreenElement')
+        self.assertEqual(self.window(output)['x'], 1366)
+        self.assertFalse(panel.evaluate('!!document.fullscreenElement'))
+        expect(panel.locator('#projStatus')).to_have_attribute('title', 'Projeção conectada')
+        panel.locator('#pane-harpa .tile[data-k="1"]').click()
+        expect(output.locator('.ref')).to_contain_text('Harpa Cristã 1 ')
+
+    def test_automatic_fullscreen_permission_needs_no_click(self):
+        panel, output = self.open_panel('janelas', 'tela-cheia')
+        output.wait_for_function('!!document.fullscreenElement')
+        self.assertEqual(self.window(output)['x'], 1366)
+        expect(output.locator('#stage')).to_be_visible()
+        self.assertFalse(panel.evaluate('!!document.fullscreenElement'))
+
+    def test_output_never_covers_the_panel_screen(self):
+        panel, output = self.open_panel('tela-cheia')
+        # Sem a permissão de janelas, a saída abre na tela do notebook e continua em janela.
+        self.assertLess(self.window(output)['x'], 1366)
+        panel.locator('#tabs [data-tab=harpa]').click()
+        panel.wait_for_timeout(800)
+        self.assertFalse(self.window(output)['full'])
+        # O operador arrasta a janela até o projetor: o próximo clique no painel completa a tela cheia.
+        session = self.ctx.new_cdp_session(output)
+        window_id = session.send('Browser.getWindowForTarget')['windowId']
+        session.send('Browser.setWindowBounds', {'windowId': window_id,
+                                                  'bounds': {'left': 1500, 'top': 80, 'width': 800, 'height': 500}})
+        panel.wait_for_timeout(300)
+        panel.locator('#tabs [data-tab=biblia]').click()
+        output.wait_for_function('!!document.fullscreenElement')
+        self.assertGreaterEqual(self.window(output)['x'], 1366)
+
+    def test_permission_granted_later_moves_output_on_click(self):
+        panel, output = self.open_panel()
+        self.assertLess(self.window(output)['x'], 1366)
+        # Primeiro uso: o operador aceita "gerenciar janelas" depois de o painel abrir.
+        context_id = self.ctx.new_cdp_session(panel).send('Target.getTargetInfo')['targetInfo']['browserContextId']
+        self.browser.new_browser_cdp_session().send('Browser.grantPermissions', {
+            'permissions': ['windowManagement'], 'origin': self.origin, 'browserContextId': context_id})
+        panel.locator('#tabs [data-tab=harpa]').click()
+        output.wait_for_function('!!document.fullscreenElement')
+        self.assertEqual(self.window(output)['x'], 1366)
+        self.assertFalse(panel.evaluate('!!document.fullscreenElement'))
+
+    def test_operator_exit_is_respected_and_button_restores(self):
+        panel, output = self.open_panel('janelas')
+        panel.locator('#tabs [data-tab=harpa]').click()
+        output.wait_for_function('!!document.fullscreenElement')
+        output.evaluate('document.exitFullscreen()')
+        output.wait_for_function('!document.fullscreenElement')
+        panel.locator('#tabs [data-tab=louvores]').click()
+        panel.wait_for_timeout(800)
+        self.assertFalse(self.window(output)['full'])
+        expect(panel.locator('#projStatus')).to_have_attribute('title', re.compile('Clique em qualquer lugar do painel'))
+        panel.locator('#btnProj').click()
+        output.wait_for_function('!!document.fullscreenElement')
+        self.assertEqual(self.window(output)['x'], 1366)
+
 
 if __name__ == '__main__':
     unittest.main()

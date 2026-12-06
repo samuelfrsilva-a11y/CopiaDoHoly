@@ -2,14 +2,14 @@ AD Kasper 10 • Como começar
 
 1. Extraia todos os arquivos do ZIP para uma pasta.
 2. No Windows 64 bits, conecte o projetor e escolha Win + P → Estender. Abra Abrir-AD-Kasper.exe e mantenha a janela do iniciador aberta durante o culto. Pelo Edge ou Chrome, ele abre o painel e posiciona a saída na segunda tela. Com um monitor, a saída abre em janela.
-3. Pelo link do site, a saída tenta abrir automaticamente. Se aparecer “Aguardando interação”, clique no painel. O navegador pode pedir que você permita pop-ups. Para ocupar a tela, clique em “Entrar em tela cheia” na saída.
+3. Pelo link do site, com o projetor em Win + P → Estender, a saída abre sozinha na tela do projetor com o papel de parede. O primeiro clique ou tecla no painel a coloca em tela cheia. Na primeira vez, permita pop-ups e “gerenciar janelas em todas as telas” para o endereço do site. Se aparecer “Aguardando interação”, clique no painel. Para não precisar de nenhum clique, abra tools\Projecao-automatica-ativar.reg uma vez no computador da igreja (detalhes no README.md).
 4. Na aba Harpa Cristã, selecione um hino. Um clique já transmite a primeira estrofe. Shift + clique apenas prepara o hino. Use Preto para cobrir a tela e Esc para voltar ao fundo.
 5. Em Roteiros, adicione os itens na ordem do culto. Exportar roteiros gera uma cópia com os textos. Em Louvores, use Exportar para salvar a biblioteca de músicas separadamente.
 
 Operação durante o culto
-• Bíblia: F2 abre a busca. Use ← e → para alternar entre os três campos. Use ↑ e ↓ para escolher o valor. No versículo, Enter mostra a prévia e o segundo Enter projeta. Esc cancela.
+• Bíblia: F2 abre a busca. As setas alternam entre livro, capítulo e versículo: ↑ e ← voltam, ↓ e → avançam. No versículo, Enter mostra a prévia e o segundo Enter projeta. Esc cancela.
 • Harpa e louvores da internet: o automático oferece 12, 8 ou 5 segundos por slide. Use os botões − ou + para ajustar em passos de um segundo.
-• Internet: combine palavras do título e do artista. Clique no resultado para ler a letra. “Projetar primeira estrofe” envia o texto para a igreja.
+• Internet: pesquise pelo título, pelo artista ou por um trecho da letra. Clique no resultado para ler a letra. “Projetar primeira estrofe” envia o texto para a igreja.
 • “Ocultar prévia” libera espaço no painel. A imagem continua no projetor.
 
 Edição Igreja

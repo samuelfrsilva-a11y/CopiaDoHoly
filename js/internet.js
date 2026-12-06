@@ -1,9 +1,14 @@
-// Buscar louvores na internet: LRCLIB (letras) + Lyrics.ovh (sugestões de gravações).
+// Buscar louvores na internet pelo título, pelo artista ou por um trecho da letra.
+// Letras.mus.br encontra a música por um verso; LRCLIB fornece as letras; Lyrics.ovh sugere gravações.
 // O Karalyr foi removido: a rota /api/search devolve sempre lista vazia e /api/ não responde a navegadores.
 (function () {
   const H = (window.H = window.H || {});
   const LRCLIB = 'https://lrclib.net/api/';
   const LYRICS_OVH = 'https://api.lyrics.ovh/';
+  // Autocompletar público do Letras.mus.br (JSONP, liberado por CORS). Pesquisa título e letra e
+  // devolve até 3 músicas por consulta com o trecho encontrado. Não fornece a letra completa.
+  const LETRAS = 'https://solr.sscdn.co/letras/m1/';
+  let lastQuery = '';
   const artistKey = artist => normalizeText(String(artist || '').replace(/&/g, ' e '));
   const identity = item => JSON.stringify([artistKey(item.artist), normalizeText(item.title)]);
   let selectedKey = null;
@@ -59,7 +64,62 @@
       .trim();
   }
 
-  async function getJson(url, timeoutMs = 10000, externalSignal = null) {
+  // O LRCLIB aceita uma rajada de cerca de 10 consultas e depois ~1 por segundo; acima disso
+  // responde HTTP 429 (Retry-After: 1). As consultas a ele esperam a vez num controle igual,
+  // um pouco mais folgado: até 8 de uma vez e depois uma a cada 1,1 s.
+  const LRCLIB_BURST = 8;
+  const LRCLIB_REFILL_MS = 1100;
+  let lrclibTokens = LRCLIB_BURST;
+  let lrclibStamp = Date.now();
+  let lrclibLine = Promise.resolve();
+  function lrclibTurn(signal) {
+    const turn = lrclibLine.then(async () => {
+      for (;;) {
+        if (signal && signal.aborted) throw Object.assign(new Error('busca cancelada'), { isAbort: true });
+        const now = Date.now();
+        lrclibTokens = Math.min(LRCLIB_BURST, lrclibTokens + (now - lrclibStamp) / LRCLIB_REFILL_MS);
+        lrclibStamp = now;
+        if (lrclibTokens >= 1) { lrclibTokens -= 1; return; }
+        await pause((1 - lrclibTokens) * LRCLIB_REFILL_MS, signal);
+      }
+    });
+    lrclibLine = turn.catch(() => {});
+    return turn;
+  }
+
+  function pause(ms, signal) {
+    return new Promise((resolve, reject) => {
+      const stop = () => {
+        clearTimeout(timer);
+        reject(Object.assign(new Error('busca cancelada'), { isAbort: true }));
+      };
+      const timer = setTimeout(() => {
+        if (signal) signal.removeEventListener('abort', stop);
+        resolve();
+      }, ms);
+      if (signal) {
+        if (signal.aborted) stop();
+        else signal.addEventListener('abort', stop, { once: true });
+      }
+    });
+  }
+
+  function getJson(url, timeoutMs = 10000, externalSignal = null) {
+    const lrclib = url.startsWith(LRCLIB);
+    const attempt = async () => {
+      if (lrclib) await lrclibTurn(externalSignal);
+      return requestJson(url, timeoutMs, externalSignal);
+    };
+    return attempt().catch(async error => {
+      if (error.retryAfter == null) throw error;
+      // Limite atingido: espera o tempo pedido pelo servidor e tenta mais uma vez.
+      if (lrclib) lrclibTokens = 0;
+      await pause(error.retryAfter * 1000 + 250, externalSignal);
+      return attempt();
+    });
+  }
+
+  async function requestJson(url, timeoutMs, externalSignal) {
     const ctl = new AbortController();
     const onExternalAbort = () => ctl.abort();
 
@@ -82,9 +142,11 @@
       if (response.status === 404) return null;
       if (response.status === 429) {
         const retry = response.headers.get('Retry-After');
-        throw new Error(retry
+        const seconds = retry == null ? 1 : Number(retry);
+        throw Object.assign(new Error(retry
           ? `limite da API atingido; tente novamente em ${retry}s`
-          : 'limite da API atingido; tente novamente em instantes');
+          : 'limite da API atingido; tente novamente em instantes'),
+        Number.isFinite(seconds) && seconds >= 0 && seconds <= 5 ? { retryAfter: seconds } : {});
       }
       if ([502, 503, 504].includes(response.status)) {
         throw Object.assign(new Error('serviço temporariamente indisponível'), {retryable:true});
@@ -100,8 +162,10 @@
 
       const raw = await response.text();
       if (!raw || !raw.trim()) return null;
+      // O Letras.mus.br responde em JSONP: Callback({...}).
+      const body = raw.trim().replace(/^[\w$.]+\s*\(([\s\S]*)\)\s*;?$/, '$1');
       try {
-        return JSON.parse(raw);
+        return JSON.parse(body);
       } catch (_) {
         throw new Error('resposta inválida do servidor');
       }
@@ -169,16 +233,19 @@
     return out;
   }
 
-  async function searchLrcCompatible(baseUrl, source, query, signal) {
+  // onFirst recebe o resultado da consulta direta, para o Letras não repetir o que já veio com letra.
+  async function searchLrcCompatible(baseUrl, source, query, signal, onFirst) {
     const q = String(query || '').trim();
-    if (!q) return [];
+    if (!q) { if (onFirst) onFirst([]); return []; }
 
     async function lookup(term, field = 'q') {
       const data = await getJson(baseUrl + 'search?' + new URLSearchParams({[field]:term}), 14000, signal);
       if (data != null && !Array.isArray(data)) throw new Error('formato inesperado da fonte');
       return rankResults(mapLrcItems(data, source), q);
     }
-    const direct = await lookup(q);
+    let direct = [];
+    try { direct = await lookup(q); }
+    finally { if (onFirst) onFirst(direct); }
     if (direct.some(item => item.lyrics)) return direct;
     // Fontes podem exigir a ordem exata ou não combinar título e intérprete.
     const titleQuery = q.replace(/^(?:hino|louvor|letra)\s+(?:(?:de|do|da)\s+)?/i, '');
@@ -192,11 +259,11 @@
       if (byTitle.some(item => item.lyrics)) return mergeResults([direct, byTitle]);
       batches.push(byTitle);
     }
-    for (let i = 0; i < variants.length && i < 4; i += 2) {
-      if (signal.aborted) break;
-      const pair = await Promise.allSettled(variants.slice(i,i+2).map(term => lookup(term)));
+    // O LRCLIB aceita ~1 consulta por segundo: só um par de variações, e só para textos curtos
+    // como títulos. Versos longos ficam com o Letras.mus.br.
+    if (words.length <= 4 && !signal.aborted) {
+      const pair = await Promise.allSettled(variants.slice(0, 2).map(term => lookup(term)));
       for (const response of pair) if (response.status === 'fulfilled') batches.push(response.value);
-      if (batches.some(rows => rows.some(item => item.lyrics))) break;
     }
     return mergeResults(batches);
   }
@@ -221,6 +288,79 @@
     return out;
   }
 
+  // ---------- Letras.mus.br: busca por trecho da letra ----------
+  function letrasExcerpt(doc, highlighting) {
+    const found = highlighting && highlighting[doc.id];
+    const fragment = found && Array.isArray(found.letra) ? found.letra[0] : '';
+    return String(fragment || '')
+      .replace(/<\/?b>/gi, '')
+      .replace(/\r/g, '')
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  async function letrasLookup(term, signal) {
+    const data = await getJson(LETRAS + '?' + new URLSearchParams({ q: term, wt: 'json' }), 9000, signal);
+    const docs = data && data.response && data.response.docs;
+    if (!Array.isArray(docs)) throw new Error('formato inesperado da fonte');
+    const out = [];
+    for (const doc of docs) {
+      // t = 2 é música; os outros tipos são artistas, álbuns e listas.
+      if (!doc || String(doc.t) !== '2') continue;
+      const title = String(doc.txt || '').trim();
+      const artist = String(doc.art || '').trim();
+      if (!title || !artist) continue;
+      out.push({
+        source: 'letras',
+        id: doc.imu ?? doc.id ?? null,
+        title,
+        artist,
+        album: '',
+        excerpt: letrasExcerpt(doc, data.highlighting),
+        lyrics: null,
+        _score: 0,
+        _pop: Number(doc.h) || 0,
+      });
+    }
+    return out;
+  }
+
+  async function searchLetras(query, signal, onCandidates, lrclibDirect) {
+    const q = String(query || '').replace(/["“”]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!q) return [];
+    // Entre aspas o índice procura o verso exato; sem aspas também encontra pelo título.
+    const terms = normalizeText(q).includes(' ') ? ['"' + q + '"', q] : [q];
+    const settled = await Promise.allSettled(terms.map(term => letrasLookup(term, signal)));
+    const lists = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
+    if (!lists.length) throw settled[0].reason;
+    const items = mergeResults(lists);
+    // Só busca a letra das músicas que correspondem de fato ao que foi digitado.
+    const relevant = new Set(rankResults(items, q).map(identity));
+    const candidates = items.filter(item => relevant.has(identity(item))).slice(0, 4);
+    if (onCandidates) onCandidates(candidates);
+    // Não repete no LRCLIB as gravações que a consulta direta dele já trouxe com letra.
+    const known = new Set();
+    if (lrclibDirect) {
+      let timer;
+      const direct = await Promise.race([lrclibDirect, new Promise(resolve => { timer = setTimeout(resolve, 5000, []); })]);
+      clearTimeout(timer);
+      for (const row of direct || []) if (row.lyrics) known.add(identity(row));
+    }
+    const missing = candidates.filter(item => !known.has(identity(item))).slice(0, 3);
+    await Promise.all(missing.map(async item => {
+      try {
+        const match = await fetchLrcByTrack(LRCLIB, 'lrclib',
+          cleanTrackTitle(item.title) || item.title, cleanArtistName(item.artist) || item.artist, signal);
+        if (match && match.lyrics) { item.lyrics = match.lyrics; item._score = match._score; }
+      } catch (error) {
+        if (signal.aborted) throw error;
+      }
+    }));
+    return candidates;
+  }
+
   function mergeResults(lists) {
     const byKey = new Map();
     for (const list of lists) {
@@ -228,9 +368,13 @@
         const key = identity(item);
         if (!key) continue;
         const previous = byKey.get(key);
-        if (!previous || (item._score || 0) > (previous._score || 0) || (!previous.lyrics && item.lyrics)) {
-          byKey.set(key, item);
-        }
+        if (!previous) { byKey.set(key, item); continue; }
+        const better = (item._score || 0) > (previous._score || 0) || (!previous.lyrics && item.lyrics) ? item : previous;
+        const other = better === item ? previous : item;
+        // A mesma gravação vinda de outra fonte mantém o trecho e a popularidade informados pelo Letras.
+        byKey.set(key, (other.excerpt && !better.excerpt) || (other._pop && !better._pop)
+          ? { ...better, excerpt: better.excerpt || other.excerpt, _pop: better._pop || other._pop }
+          : better);
       }
     }
     return Array.from(byKey.values());
@@ -248,6 +392,21 @@
     const tokens = keywords.length ? keywords : queryText.split(' ').filter(Boolean);
     if (!tokens.length) return [];
     const tokenHits = (words, term) => words.some(w => w === term || (term.length >= 3 && w.startsWith(term)));
+    // Trecho da letra: a frase digitada precisa começar no início de uma palavra.
+    const hasPhrase = text => queryText.length >= 5 && !!text && (' ' + text).includes(' ' + queryText);
+    // Verso longo: maior sequência de palavras seguidas do texto digitado presente na letra.
+    // O trecho do Letras pode terminar antes do fim do que foi digitado.
+    const queryWords = queryText.split(' ');
+    const longestRun = text => {
+      if (!text || queryWords.length < 4) return 0;
+      const padded = ' ' + text + ' ';
+      for (let size = queryWords.length; size >= 3; size--) {
+        for (let start = 0; start + size <= queryWords.length; start++) {
+          if (padded.includes(' ' + queryWords.slice(start, start + size).join(' ') + ' ')) return size;
+        }
+      }
+      return 0;
+    };
     const ranked = [];
     for (const item of items) {
       const title = normalizeText(item.title), artist = normalizeText(item.artist);
@@ -256,16 +415,42 @@
       const artistHits = tokens.filter(t => tokenHits(aw,t)).length;
       const covered = tokens.filter(t => tokenHits(tw,t) || tokenHits(aw,t)).length;
       const lyricText = item.lyrics ? normalizeText(item.lyrics) : '';
+      const excerptText = item.excerpt ? normalizeText(item.excerpt) : '';
+      const excerptWords = excerptText.split(' ');
       let score = 0;
       if (title === queryText) score = 150;
       else if (titleHits === tokens.length) score = title.includes(queryText) ? 135 : 125;
       else if (covered === tokens.length) score = artistHits === tokens.length ? 96 : 110;
-      else if (queryText.length >= 5 && lyricText.includes(queryText)) score = 90;
+      else if (hasPhrase(lyricText) || hasPhrase(excerptText)) score = 90;
+      else if (Math.max(longestRun(lyricText), longestRun(excerptText)) >= queryWords.length * 0.75) score = 85;
+      // Verso lembrado com pequenas diferenças: todas as palavras no trecho que o Letras encontrou.
+      else if (tokens.length >= 2 && excerptText && tokens.every(t => tokenHits(excerptWords, t))) score = 80;
       else if (tokens.length >= 3 && covered >= Math.ceil(tokens.length * 0.75) && titleHits >= 2) score = 60;
       if (score) ranked.push({...item, _match:score});
     }
     return ranked.sort((a,b) => b._match - a._match || Number(!!b.lyrics) - Number(!!a.lyrics)
+      || (b._pop || 0) - (a._pop || 0)
       || a.title.localeCompare(b.title,'pt-BR') || a.artist.localeCompare(b.artist,'pt-BR'));
+  }
+
+  // Linha da letra que contém o trecho pesquisado, exibida no cartão do resultado.
+  function matchedLine(item, query) {
+    const text = item.lyrics || item.excerpt || '';
+    const target = normalizeText(query);
+    const tokens = queryTokens(query);
+    if (!text || !target) return '';
+    let best = '', bestHits = 0;
+    for (const raw of text.split('\n')) {
+      const line = raw.trim();
+      const norm = normalizeText(line);
+      if (!norm) continue;
+      if ((' ' + norm).includes(' ' + target) ||
+          (norm.includes(' ') && (' ' + target + ' ').includes(' ' + norm + ' '))) return line;
+      const words = norm.split(' ');
+      const hits = tokens.filter(t => words.some(w => w === t || (t.length >= 3 && w.startsWith(t)))).length;
+      if (hits > bestHits) { best = line; bestHits = hits; }
+    }
+    return bestHits && bestHits >= Math.min(2, tokens.length) ? best : '';
   }
 
   function pickBestMatch(items, targetTitle, targetArtist) {
@@ -358,7 +543,10 @@
     items.forEach((item, index) => {
       const sub = [item.artist, item.album].filter(Boolean).join(' · ');
       const color = item.source === 'lrclib' ? '#244061' : '#2b3a55';
-      const status = item.lyrics ? item.lyrics.split('\n').find(line => line.trim()) : 'Selecionar para carregar a letra';
+      // Resultado encontrado pela letra: mostra o verso correspondente.
+      const verse = item._match <= 90 ? matchedLine(item, lastQuery) : '';
+      const status = verse ? '“' + verse + '”'
+        : item.lyrics ? item.lyrics.split('\n').find(line => line.trim()) : 'Selecionar para carregar a letra';
       const card = `<button type="button" class="tile ${identity(item) === selectedKey ? 'sel' : ''}" data-i="${index}" style="--tc:${color}">
         <strong>${H.esc(item.title)}</strong>
         <small>${H.esc(sub || 'Artista desconhecido')}</small>
@@ -375,12 +563,13 @@
   async function search() {
     const query = H.$('#iQuery').value.trim();
     activeSearchCtl?.abort(); activeOpenCtl?.abort();
+    lastQuery = query;
     const seq = ++searchSeq;
     ++openSeq; selectedKey = null; missingItem = null; results = [];
     H.$('#iPreview').hidden = true;
     if (/^net:/.test(H.rail.meta().id || '')) H.rail.clear();
     const list = H.$('#iList'), lead = H.$('#iLead');
-    if (!query) { list.replaceChildren(); lead.textContent = 'Digite o título, artista ou palavras-chave.'; return; }
+    if (!query) { list.replaceChildren(); lead.textContent = 'Digite o título, o artista ou um trecho da letra.'; return; }
     list.replaceChildren();
     const key = normalizeText(query);
     const cached = searchCache.get(key);
@@ -391,8 +580,12 @@
     const saved = H.songs.all().filter(s => s.source === 'internet').map(s => ({
       title:s.title, artist:s.author || '', lyrics:s.lyrics, source:'local', _score:0
     }));
+    let lrclibFirst;
+    const lrclibDirect = new Promise(resolve => { lrclibFirst = resolve; });
     const sources = [
-      ['LRCLIB', () => searchLrcCompatible(LRCLIB,'lrclib',query,ctl.signal)],
+      ['LRCLIB', () => searchLrcCompatible(LRCLIB,'lrclib',query,ctl.signal,lrclibFirst)],
+      // Os candidatos do Letras aparecem logo; a letra completa chega em seguida pelo LRCLIB.
+      ['Letras.mus.br', () => searchLetras(query, ctl.signal, candidates => { found.push(candidates); refresh(); }, lrclibDirect)],
       ['Lyrics.ovh', () => searchLyricsOvh(query,ctl.signal)]
     ];
     const found = [saved]; let pending = sources.length;
@@ -413,7 +606,7 @@
       else {
         lead.textContent = pending ? 'Buscando por “' + query + '”…' : label;
         list.textContent = pending ? '' : failures.length === sources.length ?
-          'As fontes estão indisponíveis. Confira a conexão e tente novamente.' : 'Nenhuma correspondência. Tente outra palavra do título ou o nome do artista.';
+          'As fontes estão indisponíveis. Confira a conexão e tente novamente.' : 'Nenhuma correspondência. Tente outra palavra do título, o nome do artista ou outro trecho da letra.';
       }
       if (!pending && results.length && !failures.length) remember(searchCache,key,{items:results,label,time:Date.now()});
     };

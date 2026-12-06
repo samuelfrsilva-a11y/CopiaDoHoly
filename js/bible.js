@@ -394,7 +394,8 @@
         button.type = 'button';
         button.tabIndex = -1;
         button.textContent = `${BOOKS[index][0]} (${BOOKS[index][2]})`;
-        button.setAttribute('aria-pressed', String(cursor === position));
+        // Destaca o livro que Enter ou ↓ vão escolher.
+        button.setAttribute('aria-pressed', String(position === (cursor >= 0 ? cursor : 0)));
         button.addEventListener('mousedown', e => e.preventDefault());
         button.addEventListener('click', () => { cursor = position; chooseBook(); });
         options.appendChild(button);
@@ -442,34 +443,14 @@
       if (busy) return; busy = true;
       close(); await H.bible.goto({bi, ch, v1:a, v2:b}, project);
     }
-    // Como no Holyrics: com livro e capítulo já confirmados, ↑/↓ só aumentam ou
-    // diminuem o versículo, de qualquer campo, sem voltar nem alterar livro ou capítulo.
-    function stepVerse(d) {
-      const max = verseCount();
-      if (!max) return;
-      const found = /\d+/.exec(fields[2].value);
-      const current = found ? Number(found[0]) : 0;
-      resetPreview();
-      fields[2].value = String(current < 1 || current > max ? (d > 0 ? 1 : max) : Math.max(1, Math.min(max, current + d)));
-      say('');
-      if (document.activeElement !== fields[2]) focus(2);
-    }
-    function move(i, d) {
-      if (bi !== null && ch !== null) { stepVerse(d); return; }
-      resetAfter(i);
-      if (i === 0) {
-        if (!matches.length) { say('Nenhum livro encontrado.', true); return; }
-        cursor = cursor < 0 ? (d > 0 ? 0 : matches.length - 1) : (cursor + d + matches.length) % matches.length;
-        fields[0].value = BOOKS[matches[cursor]][0]; fields[0].setSelectionRange(fields[0].value.length, fields[0].value.length);
-        renderOptions();
-        say(matches.length > 1 ? `${cursor+1} de ${matches.length} · ↑ ↓` : '');
-      } else {
-        const max = i === 1 ? chapterCount() : verseCount();
-        if (!max) return;
-        const val = Number(fields[i].value);
-        fields[i].value = String(!val || val < 1 || val > max ? (d > 0 ? 1 : max) : Math.max(1,Math.min(max,val+d)));
-        say('');
-      }
+    // Como no Holyrics: as setas alternam entre Livro, Capítulo e Versículo.
+    // ↑/← voltam um campo mantendo o que já foi digitado; ↓/→ confirmam o campo
+    // atual (como o Enter) e avançam. Nenhuma seta altera os números.
+    function goField(i, d) {
+      if (d < 0) { if (i > 0) focus(i - 1); return; }
+      if (i >= 2) return;
+      if (!fields[i + 1].disabled) focus(i + 1);
+      else if (i === 0) chooseBook(); else chooseChapter();
     }
     fields.forEach((field,i) => {
       field.addEventListener('input', (e) => {
@@ -483,17 +464,12 @@
         // Não deixar o teclado do modal disparar os atalhos de projeção.
         e.stopPropagation();
         if (i > 0 && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !(i === 1 ? /[0-9]/ : /[0-9\-– ]/).test(e.key)) { e.preventDefault(); return; }
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
           e.preventDefault();
-          if (e.key === 'ArrowLeft') { if (i > 0) focus(i-1); }
-          else if (i < 2) {
-            if (!fields[i+1].disabled) focus(i+1);
-            else if (i === 0) chooseBook(); else chooseChapter();
-          }
+          goField(i, e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 1);
           return;
         }
         if(e.key==='Escape') { e.preventDefault(); close(); return; }
-        if(e.key==='ArrowDown'||e.key==='ArrowUp') { e.preventDefault(); move(i,e.key==='ArrowDown'?1:-1); return; }
         if(e.key==='Enter'||e.key==='Tab') {
           e.preventDefault();
           if(e.key==='Tab' && e.shiftKey && i>0) { focus(i-1); return; }

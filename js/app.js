@@ -111,9 +111,9 @@
       <kbd>A</kbd><span>Projeção automática: iniciar / pausar (por tempo ou acompanhando a voz)</span>
       <kbd>+ / −</kbd><span>Deixa o automático mais rápido / mais lento</span>
       <kbd>B</kbd><span>Tela preta</span><kbd>W</kbd><span>Tela branca</span>
-      <kbd>F</kbd><span>Tela cheia (na janela de projeção; ou clique duas vezes)</span>
+      <kbd>F</kbd><span>Tela cheia na janela de projeção (ou clique duas vezes nela). Com o projetor em Estender, o primeiro clique no painel já põe a projeção em tela cheia.</span>
       <kbd>Ctrl + K</kbd><span>Busca rápida (Bíblia, Harpa, Louvores)</span>
-      <kbd>← / →</kbd><span>Na pesquisa bíblica, alterna entre livro, capítulo e versículo. ↑ e ↓ escolhem o valor.</span>
+      <kbd>↑ ↓ ← →</kbd><span>Na pesquisa bíblica, alternam entre livro, capítulo e versículo. ↑ e ← voltam; ↓ e → avançam.</span>
       <kbd>Enter</kbd><span>Pesquisa rápida da Bíblia: no versículo, o primeiro Enter prepara e o segundo projeta</span>
       <kbd>Shift + clique</kbd><span>Na Bíblia, seleciona um intervalo. Na Harpa, prepara o hino sem transmitir.</span>
       <kbd>Duplo clique</kbd><span>Em um hino ou louvor: projeta a primeira estrofe</span>
