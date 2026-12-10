@@ -27,6 +27,9 @@
 
   const searchCache = new Map();
   const lyricsCache = new Map();
+  const timingCache = new Map();
+  // Gênero conhecido de cada intérprete (true = gospel), aprendido nas respostas do Letras.mus.br.
+  const artistGenre = new Map();
 
   function remember(cache, key, value, limit = 80) {
     cache.delete(key);
@@ -186,6 +189,121 @@
     }
   }
 
+  // ---------- Somente música cristã ----------
+  // O Letras.mus.br informa o gênero. As demais fontes não: um resultado delas só aparece se o
+  // intérprete é conhecido como gospel, se a letra tem vocabulário cristão ou, sem letra, se o
+  // próprio título deixa isso claro. Clipes, karaokês e versões instrumentais ficam de fora.
+  const GOSPEL_GENRE = /gospel|religios|crist/i;
+  const NOT_THE_RECORDING = /\b(?:clipe|videoclipe|video\s*clip|official\s+(?:music\s+)?video|lyrics?\s+video|v[ií]deo\s+oficial|karaok[eê]|playback|instrumental|remix|react|tiktok|trailer)\b/i;
+  const CHRISTIAN_CORE = new Set(['deus', 'jesus', 'cristo', 'senhor', 'aleluia', 'salvador', 'espirito', 'god', 'lord', 'christ', 'hallelujah', 'savior']);
+  const CHRISTIAN_MORE = new Set(['gloria', 'gracas', 'graca', 'santo', 'santa', 'altar', 'cruz', 'adorar', 'adoracao', 'louvor', 'louvar',
+    'igreja', 'redentor', 'cordeiro', 'misericordia', 'reino', 'rei', 'fe', 'oracao', 'evangelho', 'ressuscitou', 'ungido', 'amem',
+    'worship', 'holy', 'praise', 'grace', 'amen', 'glory']);
+  function christianTerms(text) {
+    const words = new Set(normalizeText(text).split(' '));
+    let core = 0, more = 0;
+    for (const word of words) { if (CHRISTIAN_CORE.has(word)) core++; else if (CHRISTIAN_MORE.has(word)) more++; }
+    return { core, total: core + more };
+  }
+  function isGospel(item) {
+    if (item.source === 'local') return true; // louvor que o próprio operador salvou
+    if (NOT_THE_RECORDING.test(item.title)) return false;
+    if (item.genre) return GOSPEL_GENRE.test(item.genre);
+    const known = artistGenre.get(artistKey(item.artist));
+    if (known != null) return known;
+    if (item.lyrics) { const found = christianTerms(item.lyrics); return found.core >= 1 && found.total >= 2; }
+    return christianTerms(item.title + ' ' + item.artist).core >= 1;
+  }
+  function learnGenre(artist, genre) {
+    if (!artist || genre == null) return;
+    const key = artistKey(artist);
+    // Uma única gravação gospel basta para reconhecer o intérprete; só marca como secular se nenhuma for.
+    if (GOSPEL_GENRE.test(genre)) artistGenre.set(key, true);
+    else if (genre && !artistGenre.has(key)) artistGenre.set(key, false);
+  }
+  // Intérpretes que apareceram sem gênero (LRCLIB, Lyrics.ovh) são conferidos no Letras.mus.br, que
+  // lista o artista com o gênero. Poucas consultas por busca, cada uma feita uma só vez.
+  async function classifyArtists(items, signal) {
+    const unknown = [...new Map(items.filter(item => !item.genre && item.source !== 'local' && item.artist &&
+      !artistGenre.has(artistKey(item.artist))).map(item => [artistKey(item.artist), item.artist])).values()].slice(0, 6);
+    await Promise.all(unknown.map(async artist => {
+      try {
+        const data = await getJson(LETRAS + '?' + new URLSearchParams({ q: artist, wt: 'json', rows: 6 }), 6000, signal);
+        const wanted = artistKey(artist);
+        for (const doc of (data && data.response && data.response.docs) || []) {
+          if (String(doc.t) === '1' && artistKey(doc.art || doc.txt) === wanted && doc.g != null) { learnGenre(artist, doc.g); break; }
+        }
+      } catch (error) { if (signal.aborted) throw error; }
+    }));
+  }
+
+  // ---------- Tempo de cada estrofe ----------
+  // O LRCLIB manda a duração da gravação e, quase sempre, a letra sincronizada ("[01:03.54] verso").
+  function parseSynced(synced) {
+    const lines = [];
+    for (const row of String(synced || '').split('\n')) {
+      const m = /^\[(\d{1,3}):(\d{2}(?:[.:]\d{1,3})?)\]\s*(.*)$/.exec(row.trim());
+      if (!m) continue;
+      const n = normalizeText(m[3]);
+      if (n) lines.push({ t: Number(m[1]) * 60 + Number(m[2].replace(':', '.')), n });
+    }
+    return lines;
+  }
+  function noteTiming(item) {
+    const lines = parseSynced(item.syncedLyrics);
+    const duration = Number(item.duration) || 0;
+    if (!lines.length && !duration) return;
+    for (const key of [identity({ artist: item.artistName, title: item.trackName }),
+      identity({ artist: cleanArtistName(item.artistName), title: cleanTrackTitle(item.trackName) })]) {
+      const had = timingCache.get(key);
+      if (!had || (!had.lines.length && lines.length)) remember(timingCache, key, { lines, duration });
+    }
+  }
+  function timingFor(item) {
+    return timingCache.get(identity(item)) ||
+      timingCache.get(identity({ artist: cleanArtistName(item.artist), title: cleanTrackTitle(item.title) })) || null;
+  }
+  const sameLine = (a, b) => {
+    if (a === b) return true;
+    const wa = a.split(' '), wb = b.split(' ');
+    const shared = wa.filter(w => wb.includes(w)).length;
+    return Math.min(wa.length, wb.length) >= 3 && shared >= Math.max(wa.length, wb.length) * 0.8;
+  };
+  // Segundos de cada slide: do início do primeiro verso até o início do primeiro verso do próximo
+  // (a pausa entre estrofes e os solos entram na conta). Sem letra sincronizada, reparte a duração
+  // da gravação proporcionalmente ao tamanho de cada slide. Devolve null quando não há como medir.
+  function slideDurations(slides, timing) {
+    if (!timing || !slides.length) return null;
+    const base = slides.map(slide => H.auto.baseSeconds({ ...slide, dur: 0 }));
+    const clamp = d => Math.round(Math.min(120, Math.max(3, d)) * 10) / 10;
+    const lines = timing.lines;
+    if (lines.length) {
+      let at = 0;
+      const starts = slides.map(slide => {
+        const first = String(slide.blocks[0].text).split('\n').map(normalizeText).filter(Boolean);
+        for (let k = at; first.length && k < Math.min(lines.length, at + 40); k++) {
+          if (sameLine(lines[k].n, first[0])) { at = k + first.length; return lines[k].t; }
+        }
+        return null;
+      });
+      if (starts.filter(t => t != null).length >= slides.length * 0.6) {
+        return slides.map((_, i) => {
+          const a = starts[i], b = i + 1 < slides.length ? starts[i + 1] : null;
+          if (a != null && b != null && b > a) return clamp(b - a);
+          if (a != null && b == null && i === slides.length - 1 && timing.duration > a) {
+            return clamp(Math.min(timing.duration - a, base[i] * 1.5));
+          }
+          return clamp(base[i]);
+        });
+      }
+    }
+    if (timing.duration >= 30) {
+      const factor = timing.duration * 0.93 / base.reduce((sum, d) => sum + d, 0);
+      return base.map(d => clamp(d * factor));
+    }
+    return null;
+  }
+
   function stripLrc(synced) {
     return String(synced || '')
       .replace(/^\[(?:ar|ti|al|au|by|re|ve|length|offset):[^\]]*\]\s*$/gim, '')
@@ -220,6 +338,7 @@
       const artist = String(item.artistName || '').trim();
       if (!title) continue;
       const lyrics = extractLyrics(item);
+      noteTiming(item);
       out.push({
         source,
         id: item.id ?? null,
@@ -302,7 +421,7 @@
   }
 
   async function letrasLookup(term, signal) {
-    const data = await getJson(LETRAS + '?' + new URLSearchParams({ q: term, wt: 'json' }), 9000, signal);
+    const data = await getJson(LETRAS + '?' + new URLSearchParams({ q: term, wt: 'json', rows: 10 }), 9000, signal);
     const docs = data && data.response && data.response.docs;
     if (!Array.isArray(docs)) throw new Error('formato inesperado da fonte');
     const out = [];
@@ -312,8 +431,12 @@
       const title = String(doc.txt || '').trim();
       const artist = String(doc.art || '').trim();
       if (!title || !artist) continue;
+      const genre = String(doc.g || '');
+      learnGenre(artist, genre);
+      if (genre && !GOSPEL_GENRE.test(genre)) continue; // música de outro gênero
       out.push({
         source: 'letras',
+        genre,
         id: doc.imu ?? doc.id ?? null,
         title,
         artist,
@@ -338,7 +461,7 @@
     const items = mergeResults(lists);
     // Só busca a letra das músicas que correspondem de fato ao que foi digitado.
     const relevant = new Set(rankResults(items, q).map(identity));
-    const candidates = items.filter(item => relevant.has(identity(item))).slice(0, 4);
+    const candidates = items.filter(item => relevant.has(identity(item)) && isGospel(item)).slice(0, 4);
     if (onCandidates) onCandidates(candidates);
     // Não repete no LRCLIB as gravações que a consulta direta dele já trouxe com letra.
     const known = new Set();
@@ -593,7 +716,7 @@
     const refresh = () => {
       if (seq !== searchSeq || ctl.signal.aborted) return;
       results = rankResults(mergeResults(found).map(item => item.lyrics ? item :
-        {...item, lyrics:lyricsCache.get(identity(item)) || null}),query);
+        {...item, lyrics:lyricsCache.get(identity(item)) || null}).filter(isGospel),query);
       const selected = selectedKey && results.find(item => identity(item) === selectedKey);
       if (selected?.lyrics && H.$('#iPreview [data-send]').disabled && H.$('#pane-internet').classList.contains('active')) {
         ++openSeq; activeOpenCtl?.abort(); activeOpenCtl = null;
@@ -613,11 +736,15 @@
     refresh();
     await Promise.all(sources.map(async ([name,lookup]) => {
       try {
-        try { found.push(await lookup()); }
+        let list;
+        try { list = await lookup(); }
         catch (error) {
           if (!error.retryable || ctl.signal.aborted || !navigator.onLine || results.some(item => item.lyrics)) throw error;
-          found.push(await lookup());
+          list = await lookup();
         }
+        found.push(list);
+        // Intérpretes sem gênero conhecido são conferidos antes de a fonte entrar na lista.
+        try { await classifyArtists(list, ctl.signal); } catch (_) { /* busca cancelada */ }
       } catch (error) { if (!ctl.signal.aborted) failures.push(name); }
       finally { pending--; refresh(); }
     }));
@@ -663,16 +790,19 @@
     };
     let saved = H.songs.all().some(entry => entry.source === 'internet' &&
       identity({artist:entry.author, title:entry.title}) === identity(item));
+    const slides = H.buildSlides(
+      H.songStanzas(song),
+      `${item.title}${item.artist ? ' – ' + item.artist : ''}`,
+      H.state.style.repeatChorus
+    );
+    const durs = slideDurations(slides, timingFor(item));
+    if (durs) { slides.forEach((slide, i) => { slide.dur = durs[i]; }); song.durs = durs; }
     H.rail.show({
       title: item.title,
       sub: item.artist || 'Internet',
       kind: 'song',
       id: `net:${item.artist}|${item.title}`,
-      slides: H.buildSlides(
-        H.songStanzas(song),
-        `${item.title}${item.artist ? ' – ' + item.artist : ''}`,
-        H.state.style.repeatChorus
-      ),
+      slides,
       actions: `<button type="button" data-a="save">${H.ico('save')}Salvar na biblioteca</button>`,
       onAction: (action) => {
         if (action !== 'save') return;
@@ -731,6 +861,7 @@
   }
 
   H.internet = {
+    isGospel, slideDurations,
     init() {
       H.on('tab', name => {
         if (name !== 'internet') {

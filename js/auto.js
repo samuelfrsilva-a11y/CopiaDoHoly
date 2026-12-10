@@ -5,7 +5,8 @@
   const stored = H.ls.get('auto', {}) || {};
   const cfg = {
     mode: stored.mode === 'voice' ? 'voice' : 'time',
-    seconds: Math.min(60, Math.max(2, Number(stored.seconds) || 8)),
+    // Ritmo em % do andamento previsto para o hino (100 = normal). Versões antigas guardavam segundos por slide.
+    speed: Math.min(200, Math.max(50, Math.round(Number(stored.speed) || (Number(stored.seconds) ? 800 / Number(stored.seconds) : 100)))),
     finishSong: ['loop','stay','wall'].includes(stored.finishSong) ? stored.finishSong : 'wall',
     keep: !!stored.keep, showHeard: stored.showHeard !== false,
     voiceSens: Number(stored.voiceSens) || 0.55
@@ -16,13 +17,25 @@
   const textOf = slide => String(slide?.blocks?.[0]?.text || '');
   const eligible = item => !!item?.count && item.kind !== 'bible' &&
     ['harpa','net','internet'].includes(item.source || String(item.id || '').split(':')[0]);
-  const estimate = () => cfg.seconds;
+  // Duração prevista de um slide cantado. Quando o slide traz o tempo real (`dur`, vindo da letra
+  // sincronizada), vale ele; senão estima pelas sílabas: a congregação canta cerca de 1,9 sílaba por
+  // segundo, respira entre os versos e faz uma pausa de ~2 s ao fim da estrofe.
+  const SYLLABLES_PER_SECOND = 1.9, BREATH = 0.6, STANZA_PAUSE = 2;
+  const syllables = text => (H.norm(text).match(/[aeiou]+/g) || []).length;
+  const baseSeconds = slide => {
+    if (slide && slide.dur > 0) return slide.dur;
+    const text = textOf(slide);
+    const lines = text.split('\n').filter(line => line.trim()).length;
+    return Math.max(6, syllables(text) / SYLLABLES_PER_SECOND + lines * BREATH + STANZA_PAUSE);
+  };
+  const estimate = slide => clamp(baseSeconds(slide) * 100 / cfg.speed, 2, 300);
   const fmt = (s) => {
     s = Math.round(s);
     if (s < 60) return s + ' s';
     const m = Math.floor(s / 60), r = s % 60;
     return r ? `${m} min ${r} s` : `${m} min`;
   };
+  const totalOf = slides => slides.reduce((sum, slide) => sum + estimate(slide), 0);
 
   // ---------- Estado ----------
   const E = { on: false, paused: false, mode: cfg.mode, internal: false, acc: 0, dur: 0, last: 0, voiceErr: '' };
@@ -58,7 +71,7 @@
   // ---------- Motor por tempo ----------
   function startSlide() {
     E.acc = 0;
-    E.dur = cfg.seconds;
+    E.dur = estimate(run && run.slides[run.idx]);
     E.last = now();
     voice.reset();
   }
@@ -132,10 +145,10 @@
     syncSettings();
     ui();
   }
-  function setSeconds(value) {
+  function setSpeed(value) {
     const fraction = E.dur ? E.acc / E.dur : 0;
-    cfg.seconds = clamp(Math.round(Number(value)) || 8, 2, 60);
-    if (E.on) { E.dur = cfg.seconds; E.acc = fraction * E.dur; }
+    cfg.speed = clamp(Math.round(Number(value)) || 100, 50, 200);
+    if (E.on && run) { E.dur = estimate(run.slides[run.idx]); E.acc = fraction * E.dur; }
     save(); H.rail.durations(); syncSettings(); ui();
   }
   // ---------- Reação ao que é projetado ----------
@@ -283,7 +296,7 @@
     }
     const m = H.rail.meta();
     if (!eligible(m)) return 'Selecione um hino da Harpa ou um louvor da internet.';
-    return `Pronto · ${m.count} slides · ~${fmt(m.count * cfg.seconds)}`;
+    return `Pronto · ${m.count} slides · ~${fmt(totalOf(m.slides))}`;
   }
   function ui() {
     const btn = H.$('#autoBtn');
@@ -298,8 +311,8 @@
     }
     H.$$('#autoMode button').forEach((b) => b.classList.toggle('on', b.dataset.m === E.mode));
     H.$('#autoCard').classList.toggle('voice', E.mode === 'voice');
-    setText(H.$('#autoSpeed'), cfg.seconds + ' s');
-    H.$$('#autoTempo button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.seconds === cfg.seconds)));
+    setText(H.$('#autoSpeed'), cfg.speed + '%');
+    H.$$('#autoTempo button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.speed === cfg.speed)));
     const bar = H.$('#autoBar');
     if (bar) bar.style.width = (E.on && E.mode === 'time' && E.dur ? clamp(E.acc / E.dur, 0, 1) * 100 : 0).toFixed(1) + '%';
     setText(H.$('#autoStatus'), statusText());
@@ -307,20 +320,20 @@
 
   // ---------- Configurações (aba Configurações) ----------
   function syncSettings() {
-    const seconds = H.$('#aSeconds');
-    if (seconds) seconds.value = cfg.seconds;
+    const speed = H.$('#aSpeed');
+    if (speed) speed.value = cfg.speed;
     const mode = H.$('#aMode');
     if (mode) mode.value = E.mode;
   }
   function mountSettings() {
     const box = H.$('#autoSettings');
-    box.innerHTML = `<h3>Avanço automático dos hinos</h3><p class="lead">Disponível na Harpa e nos louvores da internet, inclusive ao abri-los pelo roteiro.</p>
-      <div class="fx"><label for="aSeconds">Segundos por slide</label><input type="number" id="aSeconds" min="2" max="60">
+    box.innerHTML = `<h3>Avanço automático dos hinos</h3><p class="lead">Disponível na Harpa e nos louvores da internet, inclusive ao abri-los pelo roteiro. Cada slide dura o previsto para cantá-lo, com pausa entre as estrofes; nos louvores da internet o tempo vem da gravação. 100% é o andamento normal, valores menores deixam mais lento.</p>
+      <div class="fx"><label for="aSpeed">Ritmo (%)</label><input type="number" id="aSpeed" min="50" max="200" step="5">
       <label for="aMode">Modo</label><select id="aMode"><option value="time">Intervalo fixo</option><option value="voice" ${voice.supported() ? '' : 'disabled'}>Acompanhar a voz (experimental)</option></select>
       <label for="aFinS">Ao terminar</label><select id="aFinS"><option value="wall">Papel de parede</option><option value="stay">Manter o último slide</option><option value="loop">Repetir o hino</option></select></div>
       <label class="ck"><input type="checkbox" id="aKeep"> Continuar ao projetar outro hino compatível</label>`;
     syncSettings();
-    H.$('#aSeconds').onchange = e => setSeconds(e.target.value);
+    H.$('#aSpeed').onchange = e => setSpeed(e.target.value);
     H.$('#aMode').onchange = e => setMode(e.target.value);
     H.$('#aFinS').value = cfg.finishSong;
     H.$('#aFinS').onchange = e => { cfg.finishSong = e.target.value; save(); };
@@ -331,9 +344,9 @@
   function init() {
     H.$('#autoBtn').onclick = toggle;
     H.$('#autoMode').onclick = (e) => { const b = e.target.closest('[data-m]'); if (b && !b.disabled) setMode(b.dataset.m); };
-    H.$('#autoSlow').onclick = () => setSeconds(cfg.seconds + 1);
-    H.$('#autoTempo').onclick = e => { const b = e.target.closest('[data-seconds]'); if (b) setSeconds(+b.dataset.seconds); };
-    H.$('#autoFast').onclick = () => setSeconds(cfg.seconds - 1);
+    H.$('#autoSlow').onclick = () => setSpeed(cfg.speed - 10);
+    H.$('#autoTempo').onclick = e => { const b = e.target.closest('[data-speed]'); if (b) setSpeed(+b.dataset.speed); };
+    H.$('#autoFast').onclick = () => setSpeed(cfg.speed + 10);
     if (!voice.supported()) {
       const vb = H.$('#autoMode [data-m=voice]');
       vb.disabled = true; vb.title = 'Indisponível neste navegador (use Chrome ou Edge)';
@@ -343,8 +356,8 @@
   }
 
   H.auto = {
-    cfg, eligible, estimate, fmt, init, mountSettings, toggle, stop,
-    faster: () => setSeconds(cfg.seconds - 1), slower: () => setSeconds(cfg.seconds + 1),
+    cfg, eligible, estimate, baseSeconds, fmt, init, mountSettings, toggle, stop,
+    faster: () => setSpeed(cfg.speed + 10), slower: () => setSpeed(cfg.speed - 10),
     get running() { return E.on; },
   };
 })();

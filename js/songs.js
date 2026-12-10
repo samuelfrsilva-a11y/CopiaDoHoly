@@ -44,7 +44,9 @@
       lib && lib.refresh();
     },
     slides(s) {
-      return H.buildSlides(H.songStanzas(s), s.title + (s.author ? ' – ' + s.author : ''), H.state.style.repeatChorus);
+      const slides = H.buildSlides(H.songStanzas(s), s.title + (s.author ? ' – ' + s.author : ''), H.state.style.repeatChorus);
+      if (Array.isArray(s.durs) && s.durs.length === slides.length) slides.forEach((slide, i) => { slide.dur = s.durs[i]; });
+      return slides;
     },
     get lib() { return lib; },
   };
@@ -86,6 +88,7 @@
         key: H.$('#sK').value.trim(),
         lyrics: H.$('#sL').value,
       };
+      if (n.lyrics !== s.lyrics) delete n.durs; // os tempos valiam para a letra anterior
       try {
         H.catalog.song(n);
         if (song) H.songs.update(n);

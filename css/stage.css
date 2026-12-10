@@ -26,6 +26,8 @@ body.projector.nocursor,body.projector.nocursor *{cursor:none}
 
 .stage .blocks { flex: none; }
 .stage .block { min-width: 0; overflow-wrap: anywhere; }
+.stage .txt { text-wrap: balance; }
+.stage .content.lines .txt { white-space: nowrap; }
 body.projector { margin: 0; font: 16px "Segoe UI", Arial, sans-serif; }
 @media (prefers-reduced-motion: reduce) {
   .stage *, #hint { animation: none !important; transition: none !important; }

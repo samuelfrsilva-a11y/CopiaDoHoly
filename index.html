@@ -122,14 +122,14 @@
             <button type="button" data-m="time" class="on" title="Intervalo fixo por slide"><svg class="ico"><use href="#i-clock"/></svg></button>
             <button type="button" data-m="voice" title="Acompanhar a voz pelo microfone (experimental)"><svg class="ico"><use href="#i-mic"/></svg></button>
           </div>
-          <div class="stepper" title="Ritmo (teclas + e −)">
+          <div class="stepper" title="Ritmo do automático (teclas + e −)">
             <button type="button" id="autoSlow" aria-label="Mais lento"><svg class="ico"><use href="#i-minus"/></svg></button>
-            <span id="autoSpeed">8 s</span>
+            <span id="autoSpeed">100%</span>
             <button type="button" id="autoFast" aria-label="Mais rápido"><svg class="ico"><use href="#i-plus"/></svg></button>
           </div>
         </div>
         <div class="tempo-presets" id="autoTempo" role="group" aria-label="Ritmo dos hinos">
-          <button data-seconds="12">Devagar</button><button data-seconds="8">Normal</button><button data-seconds="5">Acelerado</button></div>
+          <button data-speed="80">Devagar</button><button data-speed="100">Normal</button><button data-speed="130">Acelerado</button></div>
         <div class="auto-bar"><i id="autoBar"></i></div>
         <div class="auto-status" id="autoStatus">Escolha um hino da Harpa ou um louvor da internet</div>
       </div>

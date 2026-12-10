@@ -55,22 +55,31 @@
     else if (w.kind === 'video') { v.src = src; v.style.display = 'block'; v.play().catch(() => {}); }
   }
 
-  // Reduz a fonte até o texto caber, sem rolagem.
-  function fit(c, size) {
+  // Reduz a fonte até o texto caber, sem rolagem. Em hinos e louvores cada verso fica numa só linha
+  // (a fonte diminui até caber); só quando o verso exigiria uma fonte pequena demais ele quebra.
+  function fit(c, size, song) {
     const blocks = c.firstElementChild;
     c.style.fontSize = size + 'cqw';
+    c.classList.toggle('lines', !!song);
     if (!blocks || !c.clientWidth) return;
-    function fits() {
-      return blocks.scrollHeight <= c.clientHeight + 1 && blocks.scrollWidth <= c.clientWidth + 1;
+    const fits = () => blocks.scrollHeight <= c.clientHeight + 1 && blocks.scrollWidth <= c.clientWidth + 1;
+    const shrink = () => {
+      c.style.fontSize = size + 'cqw';
+      if (fits()) return Number(size);
+      let low = 0.1, high = Number(size);
+      for (let i = 0; i < 10; i++) {
+        const mid = (low + high) / 2;
+        c.style.fontSize = mid + 'cqw';
+        if (fits()) low = mid; else high = mid;
+      }
+      c.style.fontSize = low + 'cqw';
+      return low;
+    };
+    const best = shrink();
+    if (song && best < size * 0.6) {
+      c.classList.remove('lines');
+      shrink();
     }
-    if (fits()) return;
-    let low = 0.1, high = Number(size);
-    for (let i = 0; i < 10; i++) {
-      const mid = (low + high) / 2;
-      c.style.fontSize = mid + 'cqw';
-      if (fits()) low = mid; else high = mid;
-    }
-    c.style.fontSize = low + 'cqw';
   }
 
   H.renderStage = (stage, st) => {
@@ -103,6 +112,6 @@
     c.style.textAlign = s.align;
     c.style.textTransform = s.upper ? 'uppercase' : 'none';
     c.style.textShadow = s.shadow ? '0 .06em .18em rgba(0,0,0,.9),0 0 .5em rgba(0,0,0,.55)' : 'none';
-    fit(c, s.size);
+    fit(c, s.size, !!st.slide && /^(Estrofe|Coro)\b/.test(st.slide.label || ''));
   };
 })();

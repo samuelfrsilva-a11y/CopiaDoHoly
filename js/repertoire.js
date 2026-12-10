@@ -33,6 +33,7 @@
       return {
         label: string(s.label, 'nome do slide'),
         ...(s.rail != null ? { rail: String(s.rail) } : {}),
+        ...(Number(s.dur) > 0 ? { dur: Math.min(600, Number(s.dur)) } : {}),
         blocks: s.blocks.map((b) => ({
           text: string(b?.text, 'texto do slide'),
           ref: String(b.ref || ''),

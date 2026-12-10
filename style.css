@@ -112,7 +112,8 @@ main,.app-main{position:relative;flex:1;min-height:0;display:grid;grid-template-
 .rail-foot{flex:none;border-top:1px solid var(--line);padding:12px 14px 14px;display:flex;flex-direction:column;gap:9px;background:var(--surface-2)}
 .now{text-align:center;color:var(--text-2);font-size:12.5px;min-height:18px;font-weight:500}
 .ctrl2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.ctrl3{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:8px}
+/* Preto, Branco e Parede ficam fora da vista: ocupavam espaço; seguem nos atalhos B, W e Esc. */
+.ctrl3{display:none;grid-template-columns:1fr 1fr 1.2fr;gap:8px}
 .ctrl3 button{padding:0 8px;font-size:13px}
 
 /* Projeção automática */

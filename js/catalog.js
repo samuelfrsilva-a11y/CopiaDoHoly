@@ -16,6 +16,9 @@
     return {
       title: text(value.title, 'título'), lyrics,
       ...(value.source === 'internet' ? {source:'internet'} : {}),
+      // Duração de cada slide (s), quando a letra veio com os tempos da gravação.
+      ...(Array.isArray(value.durs) && value.durs.length && value.durs.every(d => Number(d) > 0 && Number(d) <= 600)
+        ? {durs: value.durs.map(Number)} : {}),
       author: typeof value.author === 'string' ? value.author.trim() : '',
       category: ['Louvor','Harpa','Hino','Outro'].includes(value.category) ? value.category : 'Louvor',
       key: typeof value.key === 'string' ? value.key.trim() : ''

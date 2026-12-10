@@ -41,7 +41,7 @@
   // ---------- Coluna lateral: lista de slides do item atual (versículos, estrofes…) ----------
   function makeRail() {
     const head = H.$('#railHead'), list = H.$('#railList');
-    let o = {}, slides = [], idx = -1, sel = [-1, -1], uid = 0;
+    let o = {}, slides = [], idx = -1, sel = [-1, -1], uid = 0, pending = false;
     const panelId = Math.random().toString(36).slice(2);
     const clamp = (i) => Math.max(0, Math.min(slides.length - 1, i));
     const paint = () => {
@@ -56,7 +56,7 @@
       registerAction(name, action) { extraActions.set(name, action); },
       get index() { return idx; },
       show(opts) {
-        o = opts; slides = opts.slides || []; idx = -1; sel = [-1, -1]; uid++;
+        o = opts; slides = opts.slides || []; idx = -1; sel = [-1, -1]; uid++; pending = false;
         const buttons = [...extraActions].filter(([, action]) => action.available(o)).map(([id, action]) =>
           `<button type="button" data-a="${H.esc(id)}">${H.ico('plus')}${H.esc(action.label)}</button>`).join('');
         head.innerHTML = `<div class="rail-title">${H.esc(o.title)}</div><div class="rail-sub"><span>${H.esc(o.sub || '')}</span><span class="rail-total"></span></div>
@@ -89,23 +89,26 @@
       },
       go(i) {
         if (!slides.length) return;
-        idx = clamp(i); sel = [idx, idx]; paint();
+        idx = clamp(i); sel = [idx, idx]; pending = false; paint();
         H.project(slides[idx], api.meta()); fire();
       },
       goRange(a, b) {
         if (!slides.length) return;
-        a = clamp(a); b = clamp(b); idx = a; sel = [a, b]; paint();
+        a = clamp(a); b = clamp(b); idx = a; sel = [a, b]; pending = false; paint();
         H.project(a === b || !o.range ? slides[a] : o.range(a, b), api.meta()); fire();
       },
       mark(a, b = a) { idx = a; sel = [a, b]; paint(); },
+      // Seleciona sem projetar: o próximo "Próximo" ou "Projetar" mostra a seleção.
+      arm(a, b = a) { a = clamp(a); b = clamp(b); idx = a; sel = [a, b]; pending = true; paint(); },
       step(d) {
         if (!slides.length) return;
+        if (pending) { if (sel[0] === sel[1]) api.go(sel[0]); else api.goRange(sel[0], sel[1]); return; }
         if (idx < 0) { if (d > 0) api.go(0); return; }
         const n = d > 0 ? sel[1] + 1 : sel[0] - 1;
         if (n >= 0 && n < slides.length) api.go(n); else if (o.edge) o.edge(d);
       },
       clear() {
-        o = {}; slides = []; idx = -1; sel = [-1, -1]; uid++;
+        o = {}; slides = []; idx = -1; sel = [-1, -1]; uid++; pending = false;
         head.innerHTML = '<div class="rail-title">Slides</div><div class="rail-sub">Versículos e estrofes do item escolhido</div>';
         list.innerHTML = `<div class="empty">${H.ico('book')}<p>Escolha um versículo, hino ou louvor.</p></div>`;
         if (H.emit) H.emit('rail');
@@ -122,7 +125,7 @@
     };
     head.onclick = (e) => {
       const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.a === 'proj') api.go(idx < 0 ? 0 : idx);
+      if (b.dataset.a === 'proj') { if (pending) api.step(1); else api.go(idx < 0 ? 0 : idx); }
       else if (extraActions.has(b.dataset.a)) extraActions.get(b.dataset.a).run(o);
       else if (o.onAction) o.onAction(b.dataset.a);
     };
@@ -203,8 +206,10 @@
       if (project) H.rail.go(0);
     };
 
-    list.onclick = (e) => { const t = e.target.closest('.tile'); if (t) select(t.dataset.k, o.idPrefix === 'harpa' && !e.shiftKey); };
-    list.ondblclick = (e) => { const t = e.target.closest('.tile'); if (t) select(t.dataset.k, true); };
+    // Primeiro clique seleciona e prepara na coluna lateral; o segundo, no mesmo item, projeta.
+    const armed = (key) => !!sel && String(sel.key) === String(key) &&
+      H.rail.meta().id === (o.idPrefix || 'item') + ':' + key;
+    list.onclick = (e) => { const t = e.target.closest('.tile'); if (t) select(t.dataset.k, !e.shiftKey && armed(t.dataset.k)); };
     bar.onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { chip = b.dataset.c; q.value = ''; refresh(); } };
     q.oninput = refresh;
     q.onkeydown = (e) => { if (e.key === 'Enter') { const f = view().items[0]; if (f) select(f.key, true); } };

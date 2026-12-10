@@ -115,8 +115,8 @@
       <kbd>Ctrl + K</kbd><span>Busca rápida (Bíblia, Harpa, Louvores)</span>
       <kbd>↑ ↓ ← →</kbd><span>Na pesquisa bíblica, alternam entre livro, capítulo e versículo. ↑ e ← voltam; ↓ e → avançam.</span>
       <kbd>Enter</kbd><span>Pesquisa rápida da Bíblia: no versículo, o primeiro Enter prepara e o segundo projeta</span>
-      <kbd>Shift + clique</kbd><span>Na Bíblia, seleciona um intervalo. Na Harpa, prepara o hino sem transmitir.</span>
-      <kbd>Duplo clique</kbd><span>Em um hino ou louvor: projeta a primeira estrofe</span>
+      <kbd>Shift + clique</kbd><span>Na Bíblia, estende a seleção a um intervalo de versículos.</span>
+      <kbd>2 cliques</kbd><span>Em hino, louvor ou versículo: o primeiro seleciona, o segundo projeta</span>
       <kbd>?</kbd><span>Esta ajuda</span></div>
       <div class="actions"><button class="primary" onclick="H.modal.close()">Fechar</button></div>`);
   }

@@ -115,7 +115,7 @@ class OperatorTest(unittest.TestCase):
         self.hymn(1, True)
         second = self.ctx.new_page()
         second.goto(self.url)
-        second.locator('#cWhite').click()
+        second.evaluate("H.toggleScreen('white')")
         other = self.output(second)
         expect(other.locator('.cover')).to_have_class('cover on white')
         expect(first.locator('.cover')).to_have_class('cover')
@@ -238,13 +238,14 @@ class OperatorTest(unittest.TestCase):
 
     def test_internet_lookup_and_save(self):
         song = {'id':42, 'trackName':'Cântico de ensaio','artistName':'Grupo de ensaio',
-                'plainLyrics':'Uma letra original de ensaio\nDois\nTrês\nQuatro\nCinco', 'duration':100}
+                'plainLyrics':'Aleluia, Jesus é o Senhor\nDois\nTrês\nQuatro\nCinco', 'duration':100}
         self.ctx.route('https://lrclib.net/**', lambda r: r.fulfill(json=[song],
                        headers={'access-control-allow-origin':'*'}))
         self.ctx.route('https://www.karalyr.com/**', lambda r: r.fulfill(json=[],
                        headers={'access-control-allow-origin':'*'}))
         self.ctx.route('https://api.lyrics.ovh/**', lambda r: r.fulfill(json={'data':[]},
                        headers={'access-control-allow-origin':'*'}))
+        self.letras([], {})
         self.tab('internet')
         self.page.locator('#iQuery').fill('grupo cânti')
         self.page.locator('#iGo').click()
@@ -263,7 +264,7 @@ class OperatorTest(unittest.TestCase):
     def test_missing_record_offers_explicit_verified_alternative(self):
         from urllib.parse import parse_qs, urlsplit
         headers = {'access-control-allow-origin':'*'}
-        song = {'trackName':'Aos Pés da Cruz','artistName':'Kleber Lucas','plainLyrics':'Letra de teste'}
+        song = {'trackName':'Aos Pés da Cruz','artistName':'Kleber Lucas','plainLyrics':'Aleluia ao Senhor Jesus'}
         def lrc(route):
             q = parse_qs(urlsplit(route.request.url).query)
             # A consulta ampla falha. A pesquisa por título encontra outra gravação.
@@ -274,6 +275,7 @@ class OperatorTest(unittest.TestCase):
         self.ctx.route('https://api.lyrics.ovh/**',lambda r:r.fulfill(json=(
             {'data':[{'title':'Aos Pés da Cruz','artist':{'name':'Baden Powell'}}]}
             if '/suggest/' in r.request.url else {}),headers=headers))
+        self.letras([{'t':'1', 'id':'art1', 'txt':'Baden Powell', 'art':'Baden Powell', 'g':'Gospel/Religioso'}], {})
         self.tab('internet')
         self.page.locator('#iQuery').fill('aos pes da cruz')
         self.page.locator('#iGo').click()
@@ -283,7 +285,7 @@ class OperatorTest(unittest.TestCase):
         expect(self.page.locator('#iPreview [data-send]')).to_be_disabled()
         self.page.locator('#iAlternatives button').click()
         expect(self.page.locator('#iPreview small')).to_have_text('Kleber Lucas')
-        expect(self.page.locator('#iPreview pre')).to_have_text('Letra de teste')
+        expect(self.page.locator('#iPreview pre')).to_have_text('Aleluia ao Senhor Jesus')
         expect(self.output().locator('.txt')).to_have_count(0)
 
     def test_internet_recovers_selected_record_as_sources_arrive(self):
@@ -303,6 +305,7 @@ class OperatorTest(unittest.TestCase):
         self.ctx.route('https://api.lyrics.ovh/**', lambda r:r.fulfill(
             json={'data':[{'title':'Ensaio', 'artist':{'name':'Grupo & Coral'}}]}
             if '/suggest/' in r.request.url else {}, headers=headers))
+        self.letras([{'t':'1', 'id':'art2', 'txt':'Grupo & Coral', 'art':'Grupo & Coral', 'g':'Gospel/Religioso'}], {})
         self.tab('internet')
         self.page.locator('#iQuery').fill('ensaio')
         self.page.locator('#iGo').click()
@@ -322,12 +325,91 @@ class OperatorTest(unittest.TestCase):
         self.page.locator('#autoBtn').click()
         self.page.wait_for_function('H.auto.running')
         original = self.page.locator('#preview .txt').text_content()
-        self.page.locator('#cBlack').click()
+        self.page.evaluate("H.toggleScreen('black')")
         self.page.locator('#autoBtn').click()
-        self.page.locator('#cBlack').click()
+        self.page.evaluate("H.toggleScreen('black')")
         expect(self.page.locator('#preview .txt')).to_have_text(original)
-        self.page.locator('#cClear').click()
+        self.page.evaluate('H.clear()')
         self.assertFalse(self.page.evaluate('H.auto.running'))
+    def test_internet_only_lists_gospel_recordings(self):
+        headers = {'access-control-allow-origin':'*'}
+        def lrc(route):
+            route.fulfill(json=[
+                {'id':1, 'trackName':'Quero Amar Você', 'artistName':'Cantor Sertanejo', 'plainLyrics':'Quero amar você\nSem medo de errar'},
+                {'id':2, 'trackName':'Quero Amar Você (Clipe Oficial)', 'artistName':'Ministério Vida',
+                 'plainLyrics':'Aleluia, Jesus é o Senhor\nQuero amar você'},
+                {'id':3, 'trackName':'Quero Amar Você', 'artistName':'Ministério Vida',
+                 'plainLyrics':'Aleluia, Jesus é o Senhor\nQuero amar você'},
+            ], headers=headers)
+        self.ctx.route('https://lrclib.net/**', lrc)
+        self.ctx.route('https://api.lyrics.ovh/**', lambda r: r.fulfill(json={'data':[
+            {'title':'Quero Amar Você', 'artist':{'name':'Banda Pop'}}]}, headers=headers))
+        self.letras([
+            {'t':'2', 'g':'Sertanejo', 'id':'mus1', 'txt':'Quero Amar Você', 'art':'Cantor Sertanejo', 'h':900},
+            {'t':'2', 'g':'Gospel/Religioso', 'id':'mus2', 'txt':'Quero Amar Você', 'art':'Ministério Vida', 'h':100},
+            {'t':'1', 'id':'art1', 'txt':'Banda Pop', 'art':'Banda Pop', 'g':'Pop,Rock'},
+        ], {})
+        self.tab('internet')
+        self.page.locator('#iQuery').fill('quero amar você')
+        self.page.locator('#iGo').click()
+        lead = self.page.locator('#iLead')
+        expect(lead).not_to_contain_text('consultando')
+        expect(self.page.locator('#iList .tile')).to_have_count(1)
+        expect(self.page.locator('#iList')).to_contain_text('Ministério Vida')
+        for other in ('Sertanejo', 'Banda Pop', 'Clipe'):
+            expect(self.page.locator('#iList')).not_to_contain_text(other)
+
+    def test_slide_times_follow_the_recording(self):
+        self.tab('internet')
+        slides = [{'label':'Estrofe 1 de 2', 'blocks':[{'text':'Pai, eu quero te amar\nTocar o teu coração'}]},
+                  {'label':'Estrofe 2 de 2', 'blocks':[{'text':'Quando lutas vierem\nFirmado em ti eu estarei'}]}]
+        synced = {'lines':[{'t':7.65,'n':'pai eu quero te amar'}, {'t':11.64,'n':'tocar o teu coracao'},
+                           {'t':63.5,'n':'quando lutas vierem'}, {'t':67.4,'n':'firmado em ti eu estarei'}], 'duration':211}
+        durs = self.page.evaluate('([s, t]) => H.internet.slideDurations(s, t)', [slides, synced])
+        # A pausa entre as estrofes entra na conta; a última vai até o fim da gravação.
+        self.assertEqual(durs[0], 55.9)
+        self.assertGreater(durs[1], 10)
+        # Sem letra sincronizada, a duração da gravação é repartida entre os slides.
+        total = self.page.evaluate('([s, t]) => H.internet.slideDurations(s, t).reduce((a, b) => a + b, 0)',
+                                   [slides, {'lines':[], 'duration':240}])
+        self.assertAlmostEqual(total, 240 * 0.93, delta=1)
+        self.assertIsNone(self.page.evaluate('([s]) => H.internet.slideDurations(s, null)', [slides]))
+
+    def test_harpa_estimate_is_a_realistic_hymn_length(self):
+        self.hymn(1)
+        total = self.page.evaluate('H.rail.meta().slides.reduce((sum, s) => sum + H.auto.estimate(s), 0)')
+        self.assertGreater(total, 150)
+        self.assertLess(total, 360)
+        self.page.evaluate('H.auto.cfg.speed = 80')
+        slower = self.page.evaluate('H.rail.meta().slides.reduce((sum, s) => sum + H.auto.estimate(s), 0)')
+        self.assertGreater(slower, total)
+        # Cada slide ganha tempo próprio, proporcional ao que se canta, e a barra mostra o total.
+        expect(self.page.locator('#railHead .rail-total')).to_contain_text('min')
+
+    def test_screen_buttons_are_hidden_but_shortcuts_work(self):
+        screen = self.output()
+        for button in ('#cBlack', '#cWhite', '#cClear'):
+            expect(self.page.locator(button)).to_be_hidden()
+        screen.keyboard.press('b')
+        expect(screen.locator('.cover')).to_have_class('cover on')
+
+    def test_hymn_lines_are_not_broken_on_the_projector(self):
+        screen = self.output()
+        for number in (2, 5, 100):
+            self.hymn(number, True)
+            self.page.locator('#railList .slide').first.click()
+            expect(screen.locator('.ref')).to_contain_text(f'Harpa Cristã {number} ')
+            screen.wait_for_timeout(600)
+            rows = screen.evaluate("""() => {
+              const t = document.querySelector('.txt');
+              const lines = t.innerHTML.split('<br>').length;
+              const rects = [...new Set([...t.getClientRects()].map(r => Math.round(r.top)))];
+              const range = document.createRange(); range.selectNodeContents(t);
+              const tops = new Set([...range.getClientRects()].map(r => Math.round(r.top / 4)));
+              return [lines, tops.size];
+            }""")
+            self.assertEqual(rows[0], rows[1], f'hino {number}: versos quebrados em mais de uma linha')
+
     def test_output_preview_toggle_persists(self):
         screen = self.output()
         self.page.locator('#togglePreview').click()
@@ -343,12 +425,15 @@ class OperatorTest(unittest.TestCase):
     def test_speed_and_bible_stop(self):
         expect(self.page.locator('#autoCard')).to_be_hidden()
         self.hymn(1,True)
-        self.page.locator('#autoTempo [data-seconds="12"]').click()
-        expect(self.page.locator('#autoSpeed')).to_have_text('12 s')
-        self.page.locator('#autoTempo [data-seconds="5"]').click()
-        expect(self.page.locator('#autoSpeed')).to_have_text('5 s')
+        self.page.locator('#autoTempo [data-speed="80"]').click()
+        expect(self.page.locator('#autoSpeed')).to_have_text('80%')
+        slow = self.page.evaluate('H.auto.estimate(H.rail.meta().slides[0])')
+        self.page.locator('#autoTempo [data-speed="130"]').click()
+        expect(self.page.locator('#autoSpeed')).to_have_text('130%')
+        self.assertLess(self.page.evaluate('H.auto.estimate(H.rail.meta().slides[0])'), slow)
         self.page.locator('#autoBtn').click()
-        expect(self.page.locator('#autoStatus')).to_contain_text('Slide 2', timeout=7000)
+        expect(self.page.locator('#autoStatus')).to_contain_text('Slide 1 de')
+        expect(self.page.locator('#autoStatus')).to_contain_text('próximo em')
         self.tab('biblia')
         self.page.locator('#bRef').fill('Jo 3:16')
         self.page.locator('#bRef').press('Enter')
@@ -414,8 +499,8 @@ class OperatorTest(unittest.TestCase):
         self.ctx.route('https://lrclib.net/**', lrc)
         self.ctx.route('https://api.lyrics.ovh/**', lambda r: r.fulfill(json={'data':[]}, headers=headers))
         self.letras([
-            {'t':'2', 'id':'mus1', 'txt':'Ressuscita-me', 'art':'Aline Barros', 'h':900},
-            {'t':'2', 'id':'mus2', 'txt':'Eu Quero Ver o Seu Milagre', 'art':'Damares', 'h':50},
+            {'t':'2', 'g':'Gospel/Religioso', 'id':'mus1', 'txt':'Ressuscita-me', 'art':'Aline Barros', 'h':900},
+            {'t':'2', 'g':'Gospel/Religioso', 'id':'mus2', 'txt':'Eu Quero Ver o Seu Milagre', 'art':'Damares', 'h':50},
             {'t':'3', 'id':'alb1', 'txt':'Ressuscita-me', 'art':'Coletânea'},
         ], {'mus1': {'letra': ['<b>Mestre</b>, <b>eu</b> <b>preciso</b> <b>de</b> <b>um</b> <b>milagre</b>\nTransforma minha']},
             'mus2': {'letra': [' quero ver o Seu <b>milagre</b>, Filho <b>de</b> Davi']}})
@@ -446,7 +531,7 @@ class OperatorTest(unittest.TestCase):
                 route.fulfill(json=[], headers=headers)
         self.ctx.route('https://lrclib.net/**', lrc)
         self.ctx.route('https://api.lyrics.ovh/**', lambda r: r.fulfill(json={'data':[]}, headers=headers))
-        self.letras([{'t':'2', 'id':f'm{i}', 'txt':f'Cântico de ensaio {i}', 'art':f'Grupo {i}', 'h':10}
+        self.letras([{'t':'2', 'g':'Gospel/Religioso', 'id':f'm{i}', 'txt':f'Cântico de ensaio {i}', 'art':f'Grupo {i}', 'h':10}
                      for i in range(5)], {})
         self.tab('internet')
         self.page.locator('#iQuery').fill('cântico de ensaio')
@@ -471,7 +556,7 @@ class OperatorTest(unittest.TestCase):
         self.ctx.route('https://api.lyrics.ovh/**', lambda r: r.fulfill(
             json={'data':[]} if '/suggest/' in r.request.url else {'error':'No lyrics found'},
             status=200 if '/suggest/' in r.request.url else 404, headers=headers))
-        self.letras([{'t':'2', 'id':'mus9', 'txt':'Lugar Secreto', 'art':'Gabriela Rocha', 'h':10}],
+        self.letras([{'t':'2', 'g':'Gospel/Religioso', 'id':'mus9', 'txt':'Lugar Secreto', 'art':'Gabriela Rocha', 'h':10}],
                     {'mus9': {'letra': ['<b>Tu</b> <b>és</b> <b>tudo</b> <b>o</b> <b>que</b> <b>eu</b> <b>mais</b> <b>quero</b>\nO meu fôlego']}})
         self.tab('internet')
         self.page.locator('#iQuery').fill('tu és tudo o que eu mais quero')
@@ -494,8 +579,8 @@ class OperatorTest(unittest.TestCase):
             status=200 if '/suggest/' in r.request.url else 404, headers=headers))
         # O trecho devolvido pelo Letras termina antes de "mandar", a última palavra digitada.
         self.letras([
-            {'t':'2', 'id':'mus1', 'txt':'Chuvas de Graça - 1', 'art':'Harpa Cristã', 'h':500},
-            {'t':'2', 'id':'mus2', 'txt':'Outro Louvor', 'art':'Outro Grupo', 'h':900},
+            {'t':'2', 'g':'Gospel/Religioso', 'id':'mus1', 'txt':'Chuvas de Graça - 1', 'art':'Harpa Cristã', 'h':500},
+            {'t':'2', 'g':'Gospel/Religioso', 'id':'mus2', 'txt':'Outro Louvor', 'art':'Outro Grupo', 'h':900},
         ], {'mus1': {'letra': ['<b>Deus</b> <b>prometeu</b>, <b>com</b> <b>certeza</b>\r\n<b>Chuvas</b> <b>de</b> <b>graça</b>']},
             'mus2': {'letra': ['Hoje <b>Deus</b> mandou <b>chuvas</b> no sertão']}})
         self.tab('internet')
@@ -557,22 +642,26 @@ class OperatorTest(unittest.TestCase):
         screen = self.ctx.new_page()
         screen.goto(self.url + 'projetor.html#desk=' + token)
         expect(panel.locator('#projStatus')).to_contain_text('conectada')
-        panel.locator('#cWhite').click()
+        panel.evaluate("H.toggleScreen('white')")
         expect(screen.locator('.cover')).to_have_class('cover on white')
         expect(self.output().locator('.cover')).to_have_class('cover')
 
-    def test_file_output_verse_and_hymn_single_click(self):
+    def test_file_output_verse_and_hymn_need_two_clicks(self):
         panel = self.ctx.new_page()
         panel.goto((ROOT / 'index.html').as_uri())
         screen = self.output(panel)
         panel.locator('#bVerses .num').first.click()
+        expect(screen.locator('.txt')).to_have_count(0)
+        panel.locator('#bVerses .num').first.click()
         expect(screen.locator('.ref')).to_contain_text('1:1')
         panel.locator('#tabs [data-tab=harpa]').click()
+        panel.locator('#pane-harpa .tile[data-k="2"]').click()
+        expect(screen.locator('.ref')).not_to_contain_text('Harpa Cristã 2 ')
         panel.locator('#pane-harpa .tile[data-k="2"]').click()
         expect(screen.locator('.ref')).to_contain_text('Harpa Cristã 2 ')
         panel.reload()
         expect(panel.locator('#projStatus')).to_contain_text('conectada')
-        panel.locator('#cBlack').click()
+        panel.evaluate("H.toggleScreen('black')")
         expect(screen.locator('.cover')).to_have_class('cover on')
 
     def test_mobile_navigation(self):
@@ -677,7 +766,7 @@ class TwoScreensTest(unittest.TestCase):
         self.assertEqual(self.window(output)['x'], 1366)
         self.assertFalse(panel.evaluate('!!document.fullscreenElement'))
         expect(panel.locator('#projStatus')).to_have_attribute('title', 'Projeção conectada')
-        panel.locator('#pane-harpa .tile[data-k="1"]').click()
+        panel.locator('#pane-harpa .tile[data-k="1"]').dblclick()
         expect(output.locator('.ref')).to_contain_text('Harpa Cristã 1 ')
 
     def test_automatic_fullscreen_permission_needs_no_click(self):

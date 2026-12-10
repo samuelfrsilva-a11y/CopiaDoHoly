@@ -576,7 +576,15 @@
       const b = e.target.closest('.num'); if (!b) return;
       const i = +b.dataset.i;
       if (H.rail.meta().id !== 'bible') buildRail();
-      if (e.shiftKey && S.sel.length) H.rail.goRange(Math.min(S.sel[0], i), Math.max(S.sel[0], i)); else H.rail.go(i);
+      // Primeiro clique seleciona (Shift estende o intervalo); clicar de novo na seleção projeta.
+      if (e.shiftKey && S.sel.length) {
+        S.sel = [Math.min(S.sel[0], i), Math.max(S.sel[0], i)];
+        H.rail.arm(S.sel[0], S.sel[1]); markVerses();
+      } else if (S.sel.length && i >= S.sel[0] && i <= S.sel[1]) {
+        if (S.sel[0] === S.sel[1]) H.rail.go(i); else H.rail.goRange(S.sel[0], S.sel[1]);
+      } else {
+        S.sel = [i, i]; H.rail.arm(i); markVerses();
+      }
     };
     H.$('#bVers').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b && b.dataset.v !== S.ver) changeVersions(() => { S.ver = b.dataset.v; if (S.ver2 === S.ver) S.ver2 = VERS.find((v) => v[0] !== S.ver)[0]; H.ls.set('bver', S.ver); }); };
     H.$('#bVers2').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b && b.dataset.v !== S.ver2 && b.dataset.v !== S.ver) changeVersions(() => { S.ver2 = b.dataset.v; H.ls.set('bver2', S.ver2); }); };
